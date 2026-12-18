@@ -106,3 +106,24 @@ pub(all) struct MatchedRegion {
   hivel : Int32
   pitch_keycenter : Int32
 }
+
+///|
+/// Flattened `<region>` representation after applying `<control>`, `<global>`,
+/// `<master>`, and `<group>` cascade inheritance.
+#derive(Eq, Debug)
+pub(all) struct ResolvedRegion {
+  region_index : Int32
+  sample : String
+  lokey : Int32
+  hikey : Int32
+  lovel : Int32
+  hivel : Int32
+  pitch_keycenter : Int32
+  volume : Double
+  pan : Double
+  transpose : Int32
+  tune : Int32
+  loop_mode : String
+  trigger : String
+  opcodes : Map[String, String]
+}

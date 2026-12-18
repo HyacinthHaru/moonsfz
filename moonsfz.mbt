@@ -390,13 +390,10 @@ fn apply_region_state(
 }
 
 ///|
-/// Evaluate which `<region>` entries match a MIDI note-on `TriggerEvent`,
-/// cascading `<global>` -> `<master>` -> `<group>` -> `<region>` defaults.
-pub fn match_regions(
-  doc : SfzDocument,
-  event : TriggerEvent,
-) -> Array[MatchedRegion] {
-  let matches : Array[MatchedRegion] = []
+/// Resolve all `<region>` blocks in `doc` by cascading `<control>`, `<global>`,
+/// `<master>`, `<group>`, and local `<region>` opcodes into `ResolvedRegion`.
+pub fn resolve_regions(doc : SfzDocument) -> Array[ResolvedRegion] {
+  let resolved : Array[ResolvedRegion] = []
   let mut default_path = ""
   let global_ops : Map[String, String] = Map([])
   let master_ops : Map[String, String] = Map([])
@@ -494,25 +491,75 @@ pub fn match_regions(
             }
           None => ()
         }
+        let volume = match eff.get("volume") {
+          Some(raw) => parse_float(raw).unwrap_or(0.0)
+          None => 0.0
+        }
+        let pan = match eff.get("pan") {
+          Some(raw) => parse_float(raw).unwrap_or(0.0)
+          None => 0.0
+        }
+        let transpose = match eff.get("transpose") {
+          Some(raw) => parse_uint(raw).unwrap_or(0)
+          None => 0
+        }
+        let tune = match eff.get("tune") {
+          Some(raw) => parse_uint(raw).unwrap_or(0)
+          None => 0
+        }
+        let loop_mode = eff.get("loop_mode").unwrap_or("no_loop").to_lower()
+        let trigger = eff.get("trigger").unwrap_or("attack").to_lower()
         let sample_raw = eff.get("sample").unwrap_or("")
         let sample = normalize_sample_path(default_path, sample_raw)
-        if event.key >= lokey &&
-          event.key <= hikey &&
-          event.velocity >= lovel &&
-          event.velocity <= hivel {
-          matches.push({
-            region_index: region_idx,
-            sample,
-            lokey,
-            hikey,
-            lovel,
-            hivel,
-            pitch_keycenter,
-          })
-        }
+        resolved.push({
+          region_index: region_idx,
+          sample,
+          lokey,
+          hikey,
+          lovel,
+          hivel,
+          pitch_keycenter,
+          volume,
+          pan,
+          transpose,
+          tune,
+          loop_mode,
+          trigger,
+          opcodes: eff,
+        })
         region_idx = region_idx + 1
       }
       _ => ()
+    }
+  }
+  resolved
+}
+
+///|
+/// Evaluate which attack-triggered `<region>` entries match a MIDI note-on `TriggerEvent`.
+pub fn match_regions(
+  doc : SfzDocument,
+  event : TriggerEvent,
+) -> Array[MatchedRegion] {
+  let matches : Array[MatchedRegion] = []
+  for r in resolve_regions(doc) {
+    let is_note_on_trigger = r.trigger == "attack" ||
+      r.trigger == "first" ||
+      r.trigger == "legato"
+    if is_note_on_trigger &&
+      event.key >= r.lokey &&
+      event.key <= r.hikey &&
+      event.velocity >= r.lovel &&
+      event.velocity <= r.hivel {
+      matches.push({
+        region_index: r.region_index,
+        sample: r.sample,
+        lokey: r.lokey,
+        hikey: r.hikey,
+        lovel: r.lovel,
+        hivel: r.hivel,
+        pitch_keycenter: r.pitch_keycenter,
+      })
     }
   }
   matches

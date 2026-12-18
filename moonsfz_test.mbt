@@ -141,3 +141,24 @@ test "validate_sfz checks loop_mode, trigger, and off_mode enum literals" {
   assert_eq(diags.length(), 2)
   assert_true(diags.iter().all(fn(d) { d.code == "E009" }))
 }
+
+///|
+test "resolve_regions flattens master hierarchy and excludes release triggers from attack query" {
+  let src =
+    #|<global> volume=-3.5 loop_mode=loop_sustain
+    #|<master> transpose=-12
+    #|<group> pan=15
+    #|<region> key=c4 sample=attack.wav
+    #|<region> key=c4 trigger=release sample=key_off.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let regions = @moonsfz.resolve_regions(doc)
+  assert_eq(regions.length(), 2)
+  assert_eq(regions[0].volume, -3.5)
+  assert_eq(regions[0].transpose, -12)
+  assert_eq(regions[0].pan, 15.0)
+  assert_eq(regions[0].loop_mode, "loop_sustain")
+  assert_eq(regions[1].trigger, "release")
+  let hits = @moonsfz.match_regions(doc, { key: 60, velocity: 80, })
+  assert_eq(hits.length(), 1)
+  assert_eq(hits[0].sample, "attack.wav")
+}
