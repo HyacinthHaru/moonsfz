@@ -173,3 +173,17 @@ test "format_sfz produces deterministic lossless round-trip output" {
   let doc2 = @moonsfz.parse_sfz(formatted)
   assert_eq(@moonsfz.resolve_regions(doc1), @moonsfz.resolve_regions(doc2))
 }
+
+///|
+test "validate_sfz checks loccN and hiccN controller index, bounds, and inversion" {
+  let ok_doc = @moonsfz.parse_sfz(
+    "<region> sample=pedal.wav locc64=64 hicc64=127",
+  )
+  assert_eq(@moonsfz.validate_sfz(ok_doc).length(), 0)
+  let bad_doc = @moonsfz.parse_sfz(
+    "<region> sample=pedal.wav locc200=10 locc64=100 hicc64=20",
+  )
+  let codes = @moonsfz.validate_sfz(bad_doc).map(fn(d) { d.code })
+  assert_true(codes.contains("E010"))
+  assert_true(codes.contains("E003"))
+}

@@ -175,6 +175,31 @@ fn enum_opcode_values(name : String) -> Array[String]? {
 }
 
 ///|
+fn parse_cc_opcode(name : String) -> (Bool, Int32)? {
+  let is_lo = if name.has_prefix("locc") {
+    true
+  } else if name.has_prefix("hicc") {
+    false
+  } else {
+    return None
+  }
+  let chars = name.to_array()
+  let n = chars.length()
+  if n <= 4 {
+    return None
+  }
+  let mut cc = 0
+  for i = 4; i < n; i = i + 1 {
+    let c = chars[i]
+    if c < '0' || c > '9' {
+      return None
+    }
+    cc = cc * 10 + (c.to_int() - '0'.to_int())
+  }
+  Some((is_lo, cc))
+}
+
+///|
 fn is_midi_note_opcode(name : String) -> Bool {
   name == "lokey" ||
   name == "hikey" ||
@@ -200,6 +225,8 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
     let mut hikey : (Int32, SourceSpan)? = None
     let mut lovel : (Int32, SourceSpan)? = None
     let mut hivel : (Int32, SourceSpan)? = None
+    let locc_map : Map[Int32, (Int32, SourceSpan)] = Map([])
+    let hicc_map : Map[Int32, Int32] = Map([])
     let mut has_sample = false
     for op in section.opcodes {
       if seen.contains(op.name) {
@@ -297,7 +324,42 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
                     span: op.span,
                   })
                 }
-              None => ()
+              None =>
+                match parse_cc_opcode(op.name) {
+                  Some((is_lo, cc)) =>
+                    if cc < 0 || cc > 127 {
+                      out.push({
+                        code: "E010",
+                        severity: Error,
+                        message: "MIDI CC index `\{cc}` in `\{op.name}` out of range 0..127",
+                        span: op.span,
+                      })
+                    } else {
+                      match parse_uint(op.raw_value) {
+                        Some(v) =>
+                          if v < 0 || v > 127 {
+                            out.push({
+                              code: "E002",
+                              severity: Error,
+                              message: "CC value `\{op.raw_value}` for `\{op.name}` out of range 0..127",
+                              span: op.span,
+                            })
+                          } else if is_lo {
+                            locc_map[cc] = (v, op.span)
+                          } else {
+                            hicc_map[cc] = v
+                          }
+                        None =>
+                          out.push({
+                            code: "E002",
+                            severity: Error,
+                            message: "Invalid CC value `\{op.raw_value}` for `\{op.name}`",
+                            span: op.span,
+                          })
+                      }
+                    }
+                  None => ()
+                }
             }
         }
       }
@@ -325,6 +387,21 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
           })
         }
       _ => ()
+    }
+    for cc, lo_pair in locc_map {
+      let (lo_v, span) = lo_pair
+      match hicc_map.get(cc) {
+        Some(hi_v) =>
+          if lo_v > hi_v {
+            out.push({
+              code: "E003",
+              severity: Error,
+              message: "Inverted CC\{cc} range: `locc\{cc}` (\{lo_v}) > `hicc\{cc}` (\{hi_v})",
+              span,
+            })
+          }
+        None => ()
+      }
     }
     if section.kind == Region && !has_sample {
       out.push({
