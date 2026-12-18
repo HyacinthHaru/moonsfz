@@ -113,3 +113,17 @@ test "normalize_sample_path normalizes backslashes and preserves built-in oscill
   )
   assert_eq(@moonsfz.normalize_sample_path("samples/piano/", "*sine"), "*sine")
 }
+
+///|
+test "validate_sfz checks envelope, filter, pan, and volume numeric bounds" {
+  let valid_doc = @moonsfz.parse_sfz(
+    "<region> sample=*sine volume=-6.5 pan=25 ampeg_release=0.45 cutoff=1200.5",
+  )
+  assert_eq(@moonsfz.validate_sfz(valid_doc).length(), 0)
+  let bad_doc = @moonsfz.parse_sfz(
+    "<region> sample=*sine volume=18.0 pan=-150 ampeg_sustain=abc",
+  )
+  let diags = @moonsfz.validate_sfz(bad_doc)
+  assert_eq(diags.length(), 3)
+  assert_true(diags.iter().all(fn(d) { d.code == "E008" }))
+}

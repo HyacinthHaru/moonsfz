@@ -100,6 +100,70 @@ fn parse_uint(raw : String) -> Int32? {
 }
 
 ///|
+fn parse_float(raw : String) -> Double? {
+  let chars = raw.to_array()
+  let n = chars.length()
+  if n == 0 {
+    return None
+  }
+  let mut sign = 1.0
+  let mut idx = 0
+  if chars[0] == '-' {
+    sign = -1.0
+    idx = 1
+  } else if chars[0] == '+' {
+    idx = 1
+  }
+  if idx >= n {
+    return None
+  }
+  let mut int_part = 0.0
+  let mut frac_part = 0.0
+  let mut frac_div = 1.0
+  let mut in_frac = false
+  let mut digits = 0
+  while idx < n {
+    let c = chars[idx]
+    if c == '.' && !in_frac {
+      in_frac = true
+    } else if c >= '0' && c <= '9' {
+      let d = (c.to_int() - '0'.to_int()).to_double()
+      if in_frac {
+        frac_div = frac_div * 10.0
+        frac_part = frac_part + d / frac_div
+      } else {
+        int_part = int_part * 10.0 + d
+      }
+      digits = digits + 1
+    } else {
+      return None
+    }
+    idx = idx + 1
+  }
+  if digits == 0 {
+    None
+  } else {
+    Some((int_part + frac_part) * sign)
+  }
+}
+
+///|
+fn float_opcode_bounds(name : String) -> (Double, Double)? {
+  match name {
+    "volume" => Some((-144.0, 6.0))
+    "pan" => Some((-100.0, 100.0))
+    "ampeg_attack" | "ampeg_hold" | "ampeg_decay" | "ampeg_release" =>
+      Some((0.0, 100.0))
+    "ampeg_sustain" => Some((0.0, 100.0))
+    "cutoff" => Some((1.0, 24000.0))
+    "resonance" => Some((0.0, 40.0))
+    "transpose" => Some((-127.0, 127.0))
+    "tune" => Some((-100.0, 100.0))
+    _ => None
+  }
+}
+
+///|
 fn is_midi_note_opcode(name : String) -> Bool {
   name == "lokey" ||
   name == "hikey" ||
@@ -189,6 +253,29 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
               message: "Invalid integer literal `\{op.raw_value}` for `\{op.name}`",
               span: op.span,
             })
+        }
+      } else {
+        match float_opcode_bounds(op.name) {
+          Some((min_v, max_v)) =>
+            match parse_float(op.raw_value) {
+              Some(v) =>
+                if v < min_v || v > max_v {
+                  out.push({
+                    code: "E008",
+                    severity: Error,
+                    message: "Numeric value `\{op.raw_value}` for `\{op.name}` out of range \{min_v}..\{max_v}",
+                    span: op.span,
+                  })
+                }
+              None =>
+                out.push({
+                  code: "E008",
+                  severity: Error,
+                  message: "Invalid numeric literal `\{op.raw_value}` for `\{op.name}`",
+                  span: op.span,
+                })
+            }
+          None => ()
         }
       }
     }
