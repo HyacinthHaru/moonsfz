@@ -59,6 +59,50 @@ fn strip_quotes(s : String) -> String {
 }
 
 ///|
+/// Expand active `#define` variables (e.g. `$VEL` or `$CC`) inside a non-directive line.
+fn expand_defines_in_line(
+  line_chars : Array[Char],
+  defines : Map[String, String],
+) -> Array[Char] {
+  if defines.is_empty() {
+    return line_chars
+  }
+  let n = line_chars.length()
+  let out : Array[Char] = []
+  let mut i = 0
+  while i < n {
+    if line_chars[i] == '$' {
+      let mut j = i + 1
+      while j < n &&
+            (
+              (line_chars[j] >= 'a' && line_chars[j] <= 'z') ||
+              (line_chars[j] >= 'A' && line_chars[j] <= 'Z') ||
+              (line_chars[j] >= '0' && line_chars[j] <= '9') ||
+              line_chars[j] == '_'
+            ) {
+        j = j + 1
+      }
+      if j > i + 1 {
+        let token = slice_string(line_chars, i, j)
+        match defines.get(token) {
+          Some(rep) => {
+            for rc in rep.to_array() {
+              out.push(rc)
+            }
+            i = j
+            continue
+          }
+          None => ()
+        }
+      }
+    }
+    out.push(line_chars[i])
+    i = i + 1
+  }
+  out
+}
+
+///|
 /// Check if `chars[pos..]` starts a new `opcode=` token and return index of `=`.
 fn find_opcode_eq(chars : Array[Char], pos : Int32, limit : Int32) -> Int32? {
   if pos >= limit || !is_ident_char(chars[pos]) {
@@ -226,6 +270,7 @@ pub fn parse_sfz(source : String) -> SfzDocument {
     if !parse_directive_line(
         line_chars, line_no, defines, includes, diagnostics,
       ) {
+      let line_chars = expand_defines_in_line(line_chars, defines)
       let n = line_chars.length()
       let mut i = 0
       while i < n {

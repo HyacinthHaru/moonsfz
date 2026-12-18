@@ -22,6 +22,22 @@ test "parse comments, directives, headers, and space-containing sample paths" {
 }
 
 ///|
+test "expand #define macros in opcode names, values, and sequential redefinitions" {
+  let src =
+    #|#define $CC_PEDAL 64
+    #|#define $ROOT c4
+    #|<region> locc$CC_PEDAL=64 pitch_keycenter=$ROOT sample=p1.wav
+    #|#define $ROOT c5
+    #|<region> pitch_keycenter=$ROOT sample=p2.wav
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(doc.sections.length(), 2)
+  assert_eq(doc.sections[0].opcodes[0].name, "locc64")
+  assert_eq(doc.sections[0].opcodes[0].raw_value, "64")
+  assert_eq(doc.sections[0].opcodes[1].raw_value, "c4")
+  assert_eq(doc.sections[1].opcodes[0].raw_value, "c5")
+}
+
+///|
 test "parse_midi_note handles numbers and IPN pitch names" {
   assert_eq(@moonsfz.parse_midi_note("60"), Some(60))
   assert_eq(@moonsfz.parse_midi_note("0"), Some(0))
