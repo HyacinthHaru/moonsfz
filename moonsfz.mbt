@@ -164,6 +164,17 @@ fn float_opcode_bounds(name : String) -> (Double, Double)? {
 }
 
 ///|
+fn enum_opcode_values(name : String) -> Array[String]? {
+  match name {
+    "loop_mode" =>
+      Some(["no_loop", "one_shot", "loop_continuous", "loop_sustain"])
+    "trigger" => Some(["attack", "release", "first", "legato", "release_key"])
+    "off_mode" => Some(["fast", "normal", "time"])
+    _ => None
+  }
+}
+
+///|
 fn is_midi_note_opcode(name : String) -> Bool {
   name == "lokey" ||
   name == "hikey" ||
@@ -275,7 +286,19 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
                   span: op.span,
                 })
             }
-          None => ()
+          None =>
+            match enum_opcode_values(op.name) {
+              Some(allowed) =>
+                if !allowed.contains(op.raw_value.to_lower()) {
+                  out.push({
+                    code: "E009",
+                    severity: Error,
+                    message: "Unsupported enum value `\{op.raw_value}` for `\{op.name}`",
+                    span: op.span,
+                  })
+                }
+              None => ()
+            }
         }
       }
     }

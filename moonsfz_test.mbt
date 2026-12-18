@@ -127,3 +127,17 @@ test "validate_sfz checks envelope, filter, pan, and volume numeric bounds" {
   assert_eq(diags.length(), 3)
   assert_true(diags.iter().all(fn(d) { d.code == "E008" }))
 }
+
+///|
+test "validate_sfz checks loop_mode, trigger, and off_mode enum literals" {
+  let ok_doc = @moonsfz.parse_sfz(
+    "<region> sample=snare.wav loop_mode=one_shot trigger=attack off_mode=fast",
+  )
+  assert_eq(@moonsfz.validate_sfz(ok_doc).length(), 0)
+  let bad_doc = @moonsfz.parse_sfz(
+    "<region> sample=snare.wav loop_mode=oneshot trigger=note_off",
+  )
+  let diags = @moonsfz.validate_sfz(bad_doc)
+  assert_eq(diags.length(), 2)
+  assert_true(diags.iter().all(fn(d) { d.code == "E009" }))
+}
