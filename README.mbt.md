@@ -23,19 +23,22 @@ Pure-MoonBit **SFZ v1 / v2 sample instrument format** parser, semantic opcode li
 ///|
 test {
   let patch =
+    #|#define $SPLIT 64
     #|<control>
-    #|default_path=samples/
+    #|default_path=samples\
     #|<group>
     #|lokey=c3 hikey=c5 pitch_keycenter=c4
     #|<region>
-    #|lovel=1 hivel=64 sample=piano_soft.wav
+    #|lovel=1 hivel=$SPLIT sample=piano_soft.wav
     #|<region>
     #|lovel=65 hivel=127 sample=piano_forte.wav
   let doc = @moonsfz.parse_sfz(patch)
   assert_eq(@moonsfz.validate_sfz(doc).length(), 0)
+  assert_eq(@moonsfz.resolve_regions(doc).length(), 2)
   let hits = @moonsfz.match_regions(doc, { key: 60, velocity: 96, })
   assert_eq(hits.length(), 1)
   assert_eq(hits[0].sample, "samples/piano_forte.wav")
+  assert_eq(@moonsfz.format_midi_note(hits[0].pitch_keycenter), Some("C4"))
 }
 ```
 
