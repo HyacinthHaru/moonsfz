@@ -10,6 +10,8 @@ pub fn format_midi_note(Int32) -> String?
 
 pub fn match_regions(SfzDocument, TriggerEvent) -> Array[MatchedRegion]
 
+pub fn normalize_sample_path(String, String) -> String
+
 pub fn parse_midi_note(String) -> Int32?
 
 pub fn parse_sfz(String) -> SfzDocument

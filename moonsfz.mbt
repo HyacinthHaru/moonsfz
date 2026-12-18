@@ -229,6 +229,47 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
 }
 
 ///|
+/// Normalize SFZ `default_path` and `sample` paths (`\` -> `/`), preserving
+/// built-in generator waveforms such as `*sine` or `*silence`.
+pub fn normalize_sample_path(default_path : String, sample : String) -> String {
+  if sample.length() == 0 {
+    return ""
+  }
+  let clean_sample = replace_backslashes(sample)
+  if clean_sample.has_prefix("*") {
+    return clean_sample
+  }
+  let clean_base = replace_backslashes(default_path)
+  if clean_base.length() == 0 {
+    return clean_sample
+  }
+  if clean_base.has_suffix("/") {
+    clean_base + clean_sample
+  } else {
+    clean_base + "/" + clean_sample
+  }
+}
+
+///|
+fn replace_backslashes(path : String) -> String {
+  let buf = StringBuilder()
+  let mut prev_slash = false
+  for c in path.to_array() {
+    let ch = if c == '\\' { '/' } else { c }
+    if ch == '/' {
+      if !prev_slash {
+        buf.write_char('/')
+      }
+      prev_slash = true
+    } else {
+      buf.write_char(ch)
+      prev_slash = false
+    }
+  }
+  buf.to_string()
+}
+
+///|
 fn apply_region_state(
   opcodes : Array[SfzOpcode],
   state : Map[String, String],
@@ -344,11 +385,7 @@ pub fn match_regions(
           None => ()
         }
         let sample_raw = eff.get("sample").unwrap_or("")
-        let sample = if default_path.length() > 0 && sample_raw.length() > 0 {
-          default_path + sample_raw
-        } else {
-          sample_raw
-        }
+        let sample = normalize_sample_path(default_path, sample_raw)
         if event.key >= lokey &&
           event.key <= hikey &&
           event.velocity >= lovel &&

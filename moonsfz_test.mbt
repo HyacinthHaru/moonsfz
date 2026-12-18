@@ -100,3 +100,16 @@ test "match_regions cascades control, global, group, and region opcodes" {
   let miss = @moonsfz.match_regions(doc, { key: 36, velocity: 100, })
   assert_eq(miss.length(), 0)
 }
+
+///|
+test "normalize_sample_path normalizes backslashes and preserves built-in oscillators" {
+  assert_eq(
+    @moonsfz.normalize_sample_path("samples\\piano", "keys\\c4.wav"),
+    "samples/piano/keys/c4.wav",
+  )
+  assert_eq(
+    @moonsfz.normalize_sample_path("samples\\\\piano\\", "c4.wav"),
+    "samples/piano/c4.wav",
+  )
+  assert_eq(@moonsfz.normalize_sample_path("samples/piano/", "*sine"), "*sine")
+}
