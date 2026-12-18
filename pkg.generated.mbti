@@ -1,0 +1,97 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "HyacinthHaru/moonsfz"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn match_regions(SfzDocument, TriggerEvent) -> Array[MatchedRegion]
+
+pub fn parse_midi_note(String) -> Int32?
+
+pub fn parse_sfz(String) -> SfzDocument
+
+pub fn validate_sfz(SfzDocument) -> Array[SfzDiagnostic]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum DiagnosticSeverity {
+  Error
+  Warning
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MatchedRegion {
+  region_index : Int32
+  sample : String
+  lokey : Int32
+  hikey : Int32
+  lovel : Int32
+  hivel : Int32
+  pitch_keycenter : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SfzDiagnostic {
+  code : String
+  severity : DiagnosticSeverity
+  message : String
+  span : SourceSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SfzDocument {
+  sections : Array[SfzSection]
+  defines : Map[String, String]
+  includes : Array[String]
+  diagnostics : Array[SfzDiagnostic]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SfzHeaderKind {
+  Control
+  Global
+  Master
+  Group
+  Region
+  Curve
+  Effect
+  Midi
+  Sample
+  Custom(String)
+}
+pub fn SfzHeaderKind::from_name(String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SfzOpcode {
+  name : String
+  raw_value : String
+  span : SourceSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SfzSection {
+  kind : SfzHeaderKind
+  raw_header : String
+  opcodes : Array[SfzOpcode]
+  span : SourceSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SourceSpan {
+  line : Int32
+  column : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TriggerEvent {
+  key : Int32
+  velocity : Int32
+}
+
+// Type aliases
+
+// Traits

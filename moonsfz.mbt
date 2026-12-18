@@ -1,0 +1,360 @@
+///|
+/// Parse a MIDI note value from either integer string (`"0"`..`"127"`)
+/// or International Pitch Notation (`"c4"` -> 60, `"f#3"` -> 54, `"bb2"` -> 46).
+pub fn parse_midi_note(raw : String) -> Int32? {
+  let chars = raw.to_lower().to_array()
+  let n = chars.length()
+  if n == 0 {
+    return None
+  }
+  if chars[0] >= '0' && chars[0] <= '9' {
+    let mut acc = 0
+    for i = 0; i < n; i = i + 1 {
+      let c = chars[i]
+      if c < '0' || c > '9' {
+        return None
+      }
+      acc = acc * 10 + (c.to_int() - '0'.to_int())
+    }
+    return Some(acc)
+  }
+  let semitone = match chars[0] {
+    'c' => 0
+    'd' => 2
+    'e' => 4
+    'f' => 5
+    'g' => 7
+    'a' => 9
+    'b' => 11
+    _ => return None
+  }
+  let mut idx = 1
+  let mut alter = 0
+  if idx < n && chars[idx] == '#' {
+    alter = 1
+    idx = idx + 1
+  } else if idx < n && chars[idx] == 'b' {
+    alter = -1
+    idx = idx + 1
+  }
+  if idx >= n {
+    return None
+  }
+  let mut sign = 1
+  if chars[idx] == '-' {
+    sign = -1
+    idx = idx + 1
+  }
+  if idx >= n {
+    return None
+  }
+  let mut oct = 0
+  while idx < n {
+    let c = chars[idx]
+    if c < '0' || c > '9' {
+      return None
+    }
+    oct = oct * 10 + (c.to_int() - '0'.to_int())
+    idx = idx + 1
+  }
+  Some((oct * sign + 1) * 12 + semitone + alter)
+}
+
+///|
+fn parse_uint(raw : String) -> Int32? {
+  let chars = raw.to_array()
+  let n = chars.length()
+  if n == 0 {
+    return None
+  }
+  let mut sign = 1
+  let mut start = 0
+  if chars[0] == '-' {
+    sign = -1
+    start = 1
+  }
+  if start >= n {
+    return None
+  }
+  let mut acc = 0
+  for i = start; i < n; i = i + 1 {
+    let c = chars[i]
+    if c < '0' || c > '9' {
+      return None
+    }
+    acc = acc * 10 + (c.to_int() - '0'.to_int())
+  }
+  Some(acc * sign)
+}
+
+///|
+fn is_midi_note_opcode(name : String) -> Bool {
+  name == "lokey" ||
+  name == "hikey" ||
+  name == "key" ||
+  name == "pitch_keycenter"
+}
+
+///|
+fn is_midi_7bit_opcode(name : String) -> Bool {
+  name == "lovel" || name == "hivel"
+}
+
+///|
+/// Run baseline structural and semantic checks over a parsed `SfzDocument`.
+pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
+  let out : Array[SfzDiagnostic] = []
+  for d in doc.diagnostics {
+    out.push(d)
+  }
+  for section in doc.sections {
+    let seen : Map[String, SourceSpan] = Map([])
+    let mut lokey : (Int32, SourceSpan)? = None
+    let mut hikey : (Int32, SourceSpan)? = None
+    let mut lovel : (Int32, SourceSpan)? = None
+    let mut hivel : (Int32, SourceSpan)? = None
+    let mut has_sample = false
+    for op in section.opcodes {
+      if seen.contains(op.name) {
+        out.push({
+          code: "W001",
+          severity: Warning,
+          message: "Duplicate opcode `\{op.name}` in `<\{section.raw_header}>`",
+          span: op.span,
+        })
+      } else {
+        seen[op.name] = op.span
+      }
+      if op.name == "sample" && op.raw_value.length() > 0 {
+        has_sample = true
+      }
+      if is_midi_note_opcode(op.name) {
+        match parse_midi_note(op.raw_value) {
+          Some(v) => {
+            if v < 0 || v > 127 {
+              out.push({
+                code: "E002",
+                severity: Error,
+                message: "MIDI note value `\{op.raw_value}` (\{v}) for `\{op.name}` out of range 0..127",
+                span: op.span,
+              })
+            }
+            if op.name == "lokey" {
+              lokey = Some((v, op.span))
+            } else if op.name == "hikey" {
+              hikey = Some((v, op.span))
+            }
+          }
+          None =>
+            out.push({
+              code: "E002",
+              severity: Error,
+              message: "Invalid MIDI note literal `\{op.raw_value}` for `\{op.name}`",
+              span: op.span,
+            })
+        }
+      } else if is_midi_7bit_opcode(op.name) {
+        match parse_uint(op.raw_value) {
+          Some(v) => {
+            if v < 0 || v > 127 {
+              out.push({
+                code: "E002",
+                severity: Error,
+                message: "Velocity value `\{op.raw_value}` for `\{op.name}` out of range 0..127",
+                span: op.span,
+              })
+            }
+            if op.name == "lovel" {
+              lovel = Some((v, op.span))
+            } else if op.name == "hivel" {
+              hivel = Some((v, op.span))
+            }
+          }
+          None =>
+            out.push({
+              code: "E002",
+              severity: Error,
+              message: "Invalid integer literal `\{op.raw_value}` for `\{op.name}`",
+              span: op.span,
+            })
+        }
+      }
+    }
+    match (lokey, hikey) {
+      (Some((lo, span)), Some((hi, _))) =>
+        if lo > hi {
+          out.push({
+            code: "E003",
+            severity: Error,
+            message: "Inverted key range: `lokey` (\{lo}) > `hikey` (\{hi})",
+            span,
+          })
+        }
+      _ => ()
+    }
+    match (lovel, hivel) {
+      (Some((lo, span)), Some((hi, _))) =>
+        if lo > hi {
+          out.push({
+            code: "E003",
+            severity: Error,
+            message: "Inverted velocity range: `lovel` (\{lo}) > `hivel` (\{hi})",
+            span,
+          })
+        }
+      _ => ()
+    }
+    if section.kind == Region && !has_sample {
+      out.push({
+        code: "W002",
+        severity: Warning,
+        message: "`<region>` does not specify a local `sample` opcode",
+        span: section.span,
+      })
+    }
+  }
+  out
+}
+
+///|
+fn apply_region_state(
+  opcodes : Array[SfzOpcode],
+  state : Map[String, String],
+) -> Unit {
+  for op in opcodes {
+    state[op.name] = op.raw_value
+  }
+}
+
+///|
+/// Evaluate which `<region>` entries match a MIDI note-on `TriggerEvent`,
+/// cascading `<global>` -> `<master>` -> `<group>` -> `<region>` defaults.
+pub fn match_regions(
+  doc : SfzDocument,
+  event : TriggerEvent,
+) -> Array[MatchedRegion] {
+  let matches : Array[MatchedRegion] = []
+  let mut default_path = ""
+  let global_ops : Map[String, String] = Map([])
+  let master_ops : Map[String, String] = Map([])
+  let group_ops : Map[String, String] = Map([])
+  let mut region_idx = 0
+  for section in doc.sections {
+    match section.kind {
+      Control =>
+        for op in section.opcodes {
+          if op.name == "default_path" {
+            default_path = op.raw_value
+          }
+        }
+      Global => {
+        global_ops.clear()
+        master_ops.clear()
+        group_ops.clear()
+        apply_region_state(section.opcodes, global_ops)
+      }
+      Master => {
+        master_ops.clear()
+        group_ops.clear()
+        apply_region_state(section.opcodes, master_ops)
+      }
+      Group => {
+        group_ops.clear()
+        apply_region_state(section.opcodes, group_ops)
+      }
+      Region => {
+        let eff : Map[String, String] = Map([])
+        for k, v in global_ops {
+          eff[k] = v
+        }
+        for k, v in master_ops {
+          eff[k] = v
+        }
+        for k, v in group_ops {
+          eff[k] = v
+        }
+        apply_region_state(section.opcodes, eff)
+        let mut lokey = 0
+        let mut hikey = 127
+        let mut pitch_keycenter = 60
+        let mut lovel = 0
+        let mut hivel = 127
+        match eff.get("key") {
+          Some(raw) =>
+            match parse_midi_note(raw) {
+              Some(k) => {
+                lokey = k
+                hikey = k
+                pitch_keycenter = k
+              }
+              None => ()
+            }
+          None => ()
+        }
+        match eff.get("lokey") {
+          Some(raw) =>
+            match parse_midi_note(raw) {
+              Some(v) => lokey = v
+              None => ()
+            }
+          None => ()
+        }
+        match eff.get("hikey") {
+          Some(raw) =>
+            match parse_midi_note(raw) {
+              Some(v) => hikey = v
+              None => ()
+            }
+          None => ()
+        }
+        match eff.get("pitch_keycenter") {
+          Some(raw) =>
+            match parse_midi_note(raw) {
+              Some(v) => pitch_keycenter = v
+              None => ()
+            }
+          None => ()
+        }
+        match eff.get("lovel") {
+          Some(raw) =>
+            match parse_uint(raw) {
+              Some(v) => lovel = v
+              None => ()
+            }
+          None => ()
+        }
+        match eff.get("hivel") {
+          Some(raw) =>
+            match parse_uint(raw) {
+              Some(v) => hivel = v
+              None => ()
+            }
+          None => ()
+        }
+        let sample_raw = eff.get("sample").unwrap_or("")
+        let sample = if default_path.length() > 0 && sample_raw.length() > 0 {
+          default_path + sample_raw
+        } else {
+          sample_raw
+        }
+        if event.key >= lokey &&
+          event.key <= hikey &&
+          event.velocity >= lovel &&
+          event.velocity <= hivel {
+          matches.push({
+            region_index: region_idx,
+            sample,
+            lokey,
+            hikey,
+            lovel,
+            hivel,
+            pitch_keycenter,
+          })
+        }
+        region_idx = region_idx + 1
+      }
+      _ => ()
+    }
+  }
+  matches
+}

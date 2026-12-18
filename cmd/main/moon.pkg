@@ -1,0 +1,5 @@
+import {
+  "HyacinthHaru/moonsfz" @sfz,
+}
+
+pkgtype(kind: "executable")

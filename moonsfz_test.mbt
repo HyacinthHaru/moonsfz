@@ -1,0 +1,79 @@
+///|
+test "parse comments, directives, headers, and space-containing sample paths" {
+  let src =
+    #|// leading line comment
+    #|#define $VEL_SPLIT 79
+    #|#include "mappings/pedal.sfz"
+    #|/* block
+    #|   comment */
+    #|<control> default_path=audio/
+    #|<region> sample=acoustic grand C4.wav lokey=c3 hikey=c5
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(doc.diagnostics.length(), 0)
+  assert_eq(doc.defines.get("$VEL_SPLIT"), Some("79"))
+  assert_eq(doc.includes, ["mappings/pedal.sfz"])
+  assert_eq(doc.sections.length(), 2)
+  assert_eq(doc.sections[0].kind, @moonsfz.Control)
+  assert_eq(doc.sections[1].kind, @moonsfz.Region)
+  assert_eq(doc.sections[1].opcodes[0].name, "sample")
+  assert_eq(doc.sections[1].opcodes[0].raw_value, "acoustic grand C4.wav")
+  assert_eq(doc.sections[1].opcodes[1].name, "lokey")
+  assert_eq(doc.sections[1].opcodes[1].raw_value, "c3")
+}
+
+///|
+test "parse_midi_note handles numbers and IPN pitch names" {
+  assert_eq(@moonsfz.parse_midi_note("60"), Some(60))
+  assert_eq(@moonsfz.parse_midi_note("0"), Some(0))
+  assert_eq(@moonsfz.parse_midi_note("127"), Some(127))
+  assert_eq(@moonsfz.parse_midi_note("c4"), Some(60))
+  assert_eq(@moonsfz.parse_midi_note("C#4"), Some(61))
+  assert_eq(@moonsfz.parse_midi_note("bb2"), Some(46))
+  assert_eq(@moonsfz.parse_midi_note("c-1"), Some(0))
+  assert_eq(@moonsfz.parse_midi_note("invalid"), None)
+}
+
+///|
+test "validate_sfz catches orphan, duplicate, out-of-range, and inverted ranges" {
+  let src =
+    #|volume=-6
+    #|<region>
+    #|lokey=80 hikey=60
+    #|lovel=10 hivel=200
+    #|hikey=60
+  let doc = @moonsfz.parse_sfz(src)
+  let diags = @moonsfz.validate_sfz(doc)
+  let codes = diags.map(fn(d) { d.code })
+  assert_true(codes.contains("E001"))
+  assert_true(codes.contains("W001"))
+  assert_true(codes.contains("E002"))
+  assert_true(codes.contains("E003"))
+  assert_true(codes.contains("W002"))
+}
+
+///|
+test "match_regions cascades control, global, group, and region opcodes" {
+  let src =
+    #|<control>
+    #|default_path=piano/
+    #|<global>
+    #|lokey=48 hikey=72
+    #|<group>
+    #|lovel=1 hivel=64
+    #|<region>
+    #|sample=soft_c4.wav pitch_keycenter=c4
+    #|<group>
+    #|lovel=65 hivel=127
+    #|<region>
+    #|sample=hard_c4.wav pitch_keycenter=c4
+  let doc = @moonsfz.parse_sfz(src)
+  let soft = @moonsfz.match_regions(doc, { key: 60, velocity: 40, })
+  assert_eq(soft.length(), 1)
+  assert_eq(soft[0].sample, "piano/soft_c4.wav")
+  assert_eq(soft[0].pitch_keycenter, 60)
+  let loud = @moonsfz.match_regions(doc, { key: 60, velocity: 100, })
+  assert_eq(loud.length(), 1)
+  assert_eq(loud[0].sample, "piano/hard_c4.wav")
+  let miss = @moonsfz.match_regions(doc, { key: 36, velocity: 100, })
+  assert_eq(miss.length(), 0)
+}
