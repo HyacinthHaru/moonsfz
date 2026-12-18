@@ -162,3 +162,14 @@ test "resolve_regions flattens master hierarchy and excludes release triggers fr
   assert_eq(hits.length(), 1)
   assert_eq(hits[0].sample, "attack.wav")
 }
+
+///|
+test "format_sfz produces deterministic lossless round-trip output" {
+  let src =
+    #|<CONTROL> default_path=samples/piano/
+    #|<Region> sample=grand soft C4.wav lokey=c3 hikey=c5
+  let doc1 = @moonsfz.parse_sfz(src)
+  let formatted = @moonsfz.format_sfz(doc1)
+  let doc2 = @moonsfz.parse_sfz(formatted)
+  assert_eq(@moonsfz.resolve_regions(doc1), @moonsfz.resolve_regions(doc2))
+}

@@ -8,6 +8,8 @@ import {
 // Values
 pub fn format_midi_note(Int32) -> String?
 
+pub fn format_sfz(SfzDocument) -> String
+
 pub fn match_regions(SfzDocument, TriggerEvent) -> Array[MatchedRegion]
 
 pub fn normalize_sample_path(String, String) -> String
