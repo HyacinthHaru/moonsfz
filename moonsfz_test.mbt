@@ -30,7 +30,14 @@ test "parse_midi_note handles numbers and IPN pitch names" {
   assert_eq(@moonsfz.parse_midi_note("C#4"), Some(61))
   assert_eq(@moonsfz.parse_midi_note("bb2"), Some(46))
   assert_eq(@moonsfz.parse_midi_note("c-1"), Some(0))
+  assert_eq(@moonsfz.parse_midi_note("g9"), Some(127))
   assert_eq(@moonsfz.parse_midi_note("invalid"), None)
+  assert_eq(@moonsfz.format_midi_note(0), Some("C-1"))
+  assert_eq(@moonsfz.format_midi_note(60), Some("C4"))
+  assert_eq(@moonsfz.format_midi_note(61), Some("C#4"))
+  assert_eq(@moonsfz.format_midi_note(127), Some("G9"))
+  assert_eq(@moonsfz.format_midi_note(-1), None)
+  assert_eq(@moonsfz.format_midi_note(128), None)
 }
 
 ///|

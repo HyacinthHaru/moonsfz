@@ -61,6 +61,18 @@ pub fn parse_midi_note(raw : String) -> Int32? {
 }
 
 ///|
+/// Format a MIDI note number (`0..127`) into canonical sharp-based IPN (`60` -> `"C4"`).
+pub fn format_midi_note(note : Int32) -> String? {
+  if note < 0 || note > 127 {
+    return None
+  }
+  let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+  let pitch_class = note % 12
+  let octave = note / 12 - 1
+  Some("\{names[pitch_class]}\{octave}")
+}
+
+///|
 fn parse_uint(raw : String) -> Int32? {
   let chars = raw.to_array()
   let n = chars.length()
