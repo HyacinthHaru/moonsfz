@@ -51,20 +51,28 @@ moon run cmd/main          # 运行双层力度钢琴采样触发 CLI 示例
 moon fmt                   # 代码格式化
 ```
 
+## 兼容范围与边界 / Specification Scope
+
+规范数据以 [`sfzformat/sfzformat.github.io`](https://github.com/sfzformat/sfzformat.github.io) 的 `_data/sfz/syntax.yml`（CC0-1.0）为准，静态检查规则参考 [`jisaacstone/sfzlint`](https://github.com/jisaacstone/sfzlint)（MIT），按三部分界定完整交付行为：
+
+- **语法、预处理与区块结构**：支持 `SFZ v1`（`<region>`、`<group>`）与 `SFZ v2`（`<control>`、`<global>`、`<curve>`、`<effect>`）全部标准区块头（兼容 `<master>` 层级）、`//` 与 `/* ... */` 注释、`#define` 顺序宏覆盖、`#include`（`.sfz` / `.sfzh`）内存文件表递归展开与循环引用检查、无引号含空格路径切分及反斜杠归一化。
+- **静态规范检查**：覆盖 `syntax.yml` 中 `SFZ v1`（192 条）与 `SFZ v2`（205 条）全部 397 条标准 Opcode 规则（含 `loccN`/`hiccN`、`eqN_*`、`*_onccN`、`*_curveccN` 等带编号指令的归一化匹配），检查参数类型、物理取值范围、枚举值、区间上下界反转及 `<curve>` 曲线编号引用；支持指定 `v1` 或 `v2` 目标版本，对超版本指令或 ARIA / Cakewalk 私有扩展输出诊断。
+- **作用域合并与触发状态机**：按 `<control>`（`default_path`、`octave_offset`、`note_offset`、`set_ccN`）及 `<global>` → `<master>` → `<group>` → `<region>` 规则合并属性并处理同级重置；针对输入 MIDI 事件与随机数维护状态机，完整处理键值偏移、力度、`trigger` 五种触发模式（含 `first` / `legato` 在押音符计数）、`sw_*` Keyswitch 切换键状态、CC / 弯音 / 触后门限、`seq_length` / `seq_position` 轮询步进、`lorand`..`hirand` 随机门限，以及 `group` / `off_by` / `off_mode` 互斥组关断输出，并提供 `format_sfz` 与 JSON 导入导出。不涉及音频文件解码及包络/滤波/LFO 的 PCM 波形合成。
+
 ## 开发路线图 / Roadmap
 
-- [x] **Milestone 1 — 核心 AST 与初版解析/校验骨架 (`v0.1.0`)**
-  - `SfzDocument` / `SfzSection` / `SfzOpcode` / `SfzDiagnostic` 强类型模型与源码位置追踪
-  - 注释剥离、无引号空格路径解析、IPN 音名解析、基础范围校验与四级作用域触发原型
-- [ ] **Milestone 2 — 预处理器展开与虚拟文件系统 (`v0.2.0`)**
-  - `#define $VAR` 宏文本替换（含 Opcode 名与值内插）
-  - 基于内存 `Map[String, String]` 文件表的 `#include` 递归展开、相对路径规范化与循环引用检测
-- [ ] **Milestone 3 — SFZ v1/v2 强类型 Opcode 字典与深度 Linter (`v0.3.0`)**
-  - 覆盖 150+ 标准 SFZ v1/v2 Opcode（包络 `ampeg_*`、滤波器 `cutoff`/`resonance`/`fil_type`、循环模式 `loop_mode`、弯音与包络调制等）的类型与物理单位范围校验
-  - 未知 Opcode 拼写近似提示与采样路径存在性检查钩子
-- [ ] **Milestone 4 — 有状态触发引擎、格式化器与 JSON 导出 (`v1.0.0`)**
-  - 支持 Round-Robin（`seq_length` / `seq_position`）、随机层（`lorand` / `hirand`）、CC 控制器条件（`loccN` / `hiccN`）与释放触发（`trigger=release`）
-  - SFZ 规范化 Pretty-Printer（Formatter）与确定性 JSON Schema 导出
+- [x] **Milestone 1 — 基础语法树、解析与初版检查 (`v0.1.0`)**
+  - `SfzDocument` / `SfzSection` / `SfzOpcode` / `ResolvedRegion` / `SfzDiagnostic` 数据结构与行列位置记录
+  - 注释剥离、含空格路径解析、`#define` 顺序宏展开、路径归一化、IPN 音名正反向转换、基础范围检查、`resolve_regions` 与 `format_sfz`
+- [ ] **Milestone 2 — `#include` 内存文件表展开与 `<control>` 偏移参数 (`v0.2.0`)**
+  - 基于 `Map[String, String]` 的 `#include`（`.sfz` / `.sfzh`）递归展开、相对路径规范化与循环引用检查
+  - `<control>` 区块 `octave_offset`、`note_offset` 与 `set_ccN` 默认状态处理
+- [ ] **Milestone 3 — `syntax.yml` 全量 SFZ v1/v2 Opcode 规则表与版本检查 (`v0.3.0`)**
+  - 收录 `syntax.yml` 全部 397 条 `SFZ v1` / `SFZ v2` 标准 Opcode 规则与带编号指令归一化匹配，补齐 `<curve>` 引用检查
+  - 支持 `v1` / `v2` 目标版本检查、私有扩展标记与未知指令拼写提示
+- [ ] **Milestone 4 — 有状态触发/互斥引擎与 JSON 导入导出 (`v1.0.0`)**
+  - 实现 `first` / `legato` 连奏计数、`sw_*` Keyswitch 状态、CC / 弯音 / 触后门限、`seq_length` / `seq_position` 轮询、`lorand` / `hirand` 随机门限与 `group` / `off_by` / `off_mode` 互斥组关断状态机
+  - 支持 JSON 导入导出与规范对照测试集
 
 ## 开源许可 / License
 
