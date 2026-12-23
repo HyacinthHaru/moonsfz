@@ -92,7 +92,26 @@ fn expand_defines_in_line(
             i = j
             continue
           }
-          None => ()
+          None => {
+            let mut k = j - 1
+            let mut matched = false
+            while k >= i + 2 {
+              match defines.get(slice_string(line_chars, i, k)) {
+                Some(rep) => {
+                  for rc in rep.to_array() {
+                    out.push(rc)
+                  }
+                  i = k
+                  matched = true
+                  break
+                }
+                None => k = k - 1
+              }
+            }
+            if matched {
+              continue
+            }
+          }
         }
       }
     }

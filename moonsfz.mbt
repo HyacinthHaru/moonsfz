@@ -200,6 +200,48 @@ fn parse_cc_opcode(name : String) -> (Bool, Int32)? {
 }
 
 ///|
+fn parse_set_cc_opcode(name : String) -> (Bool, Int32)? {
+  let chars = name.to_array()
+  let n = chars.length()
+  let mut is_hdcc = false
+  let mut start = 0
+  if name.has_prefix("set_hdcc") {
+    is_hdcc = true
+    start = 8
+  } else if name.has_prefix("set_cc") {
+    start = 6
+  } else {
+    return None
+  }
+  if start >= n {
+    return None
+  }
+  let mut cc = 0
+  for i = start; i < n; i = i + 1 {
+    let c = chars[i]
+    if c < '0' || c > '9' {
+      return None
+    }
+    cc = cc * 10 + (c.to_int() - '0'.to_int())
+  }
+  Some((is_hdcc, cc))
+}
+
+///|
+fn parse_initial_cc_value(raw : String, is_hdcc : Bool) -> Int32? {
+  if is_hdcc {
+    match parse_float(raw) {
+      Some(v) => if v >= 0.0 && v <= 1.0 { return Some((v * 127.0).to_int()) }
+      None => ()
+    }
+  }
+  match parse_uint(raw) {
+    Some(v) => if v >= 0 && v <= 127 { Some(v) } else { None }
+    None => None
+  }
+}
+
+///|
 fn is_midi_note_opcode(name : String) -> Bool {
   name == "lokey" ||
   name == "hikey" ||
@@ -363,6 +405,69 @@ pub fn validate_sfz(doc : SfzDocument) -> Array[SfzDiagnostic] {
             }
         }
       }
+      if op.name == "octave_offset" {
+        match parse_uint(op.raw_value) {
+          Some(v) =>
+            if v < -10 || v > 10 {
+              out.push({
+                code: "E002",
+                severity: Error,
+                message: "Octave offset value `\{op.raw_value}` for `octave_offset` out of range -10..10",
+                span: op.span,
+              })
+            }
+          None =>
+            out.push({
+              code: "E002",
+              severity: Error,
+              message: "Invalid integer literal `\{op.raw_value}` for `octave_offset`",
+              span: op.span,
+            })
+        }
+      } else if op.name == "note_offset" {
+        match parse_uint(op.raw_value) {
+          Some(v) =>
+            if v < -127 || v > 127 {
+              out.push({
+                code: "E002",
+                severity: Error,
+                message: "Note offset value `\{op.raw_value}` for `note_offset` out of range -127..127",
+                span: op.span,
+              })
+            }
+          None =>
+            out.push({
+              code: "E002",
+              severity: Error,
+              message: "Invalid integer literal `\{op.raw_value}` for `note_offset`",
+              span: op.span,
+            })
+        }
+      } else {
+        match parse_set_cc_opcode(op.name) {
+          Some((is_hdcc, cc)) =>
+            if cc < 0 || cc > 127 {
+              out.push({
+                code: "E010",
+                severity: Error,
+                message: "MIDI CC index `\{cc}` in `\{op.name}` out of range 0..127",
+                span: op.span,
+              })
+            } else {
+              match parse_initial_cc_value(op.raw_value, is_hdcc) {
+                Some(_) => ()
+                None =>
+                  out.push({
+                    code: "E002",
+                    severity: Error,
+                    message: "CC value `\{op.raw_value}` for `\{op.name}` out of range or invalid",
+                    span: op.span,
+                  })
+              }
+            }
+          None => ()
+        }
+      }
     }
     match (lokey, hikey) {
       (Some((lo, span)), Some((hi, _))) =>
@@ -467,11 +572,54 @@ fn apply_region_state(
 }
 
 ///|
+/// Extract global `<control>` state including default path, pitch offsets,
+/// and initial controller values.
+pub fn extract_control_state(doc : SfzDocument) -> ControlState {
+  let mut default_path = ""
+  let mut octave_offset = 0
+  let mut note_offset = 0
+  let initial_cc : Map[Int32, Int32] = Map([])
+  for section in doc.sections {
+    if section.kind == Control {
+      for op in section.opcodes {
+        if op.name == "default_path" {
+          default_path = op.raw_value
+        } else if op.name == "octave_offset" {
+          match parse_uint(op.raw_value) {
+            Some(v) => octave_offset = v
+            None => ()
+          }
+        } else if op.name == "note_offset" {
+          match parse_uint(op.raw_value) {
+            Some(v) => note_offset = v
+            None => ()
+          }
+        } else {
+          match parse_set_cc_opcode(op.name) {
+            Some((is_hdcc, cc)) =>
+              if cc >= 0 && cc <= 127 {
+                match parse_initial_cc_value(op.raw_value, is_hdcc) {
+                  Some(v) => initial_cc[cc] = v
+                  None => ()
+                }
+              }
+            None => ()
+          }
+        }
+      }
+    }
+  }
+  { default_path, octave_offset, note_offset, initial_cc, }
+}
+
+///|
 /// Resolve all `<region>` blocks in `doc` by cascading `<control>`, `<global>`,
 /// `<master>`, `<group>`, and local `<region>` opcodes into `ResolvedRegion`.
 pub fn resolve_regions(doc : SfzDocument) -> Array[ResolvedRegion] {
   let resolved : Array[ResolvedRegion] = []
   let mut default_path = ""
+  let mut octave_offset = 0
+  let mut note_offset = 0
   let global_ops : Map[String, String] = Map([])
   let master_ops : Map[String, String] = Map([])
   let group_ops : Map[String, String] = Map([])
@@ -482,6 +630,16 @@ pub fn resolve_regions(doc : SfzDocument) -> Array[ResolvedRegion] {
         for op in section.opcodes {
           if op.name == "default_path" {
             default_path = op.raw_value
+          } else if op.name == "octave_offset" {
+            match parse_uint(op.raw_value) {
+              Some(v) => octave_offset = v
+              None => ()
+            }
+          } else if op.name == "note_offset" {
+            match parse_uint(op.raw_value) {
+              Some(v) => note_offset = v
+              None => ()
+            }
           }
         }
       Global => {
@@ -551,6 +709,15 @@ pub fn resolve_regions(doc : SfzDocument) -> Array[ResolvedRegion] {
               None => ()
             }
           None => ()
+        }
+        let pitch_offset = octave_offset * 12 + note_offset
+        if pitch_offset != 0 {
+          lokey = (lokey + pitch_offset).clamp(min=0, max=127)
+          hikey = (hikey + pitch_offset).clamp(min=0, max=127)
+          pitch_keycenter = (pitch_keycenter + pitch_offset).clamp(
+            min=0,
+            max=127,
+          )
         }
         match eff.get("lovel") {
           Some(raw) =>

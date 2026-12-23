@@ -87,6 +87,16 @@ pub(all) struct SfzDocument {
 }
 
 ///|
+/// Effective `<control>` state including pitch offsets and initial CC values.
+#derive(Eq, Debug)
+pub(all) struct ControlState {
+  default_path : String
+  octave_offset : Int32
+  note_offset : Int32
+  initial_cc : Map[Int32, Int32]
+}
+
+///|
 /// Incoming MIDI note-on query used to evaluate active SFZ regions.
 #derive(Eq, Debug)
 pub(all) struct TriggerEvent {
