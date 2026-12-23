@@ -937,3 +937,804 @@ test "validate_sfz_with_options handles V2 -1 keys and strict V1 rejection" {
   }
   assert_eq(e002, 1)
 }
+
+///|
+test "sampler state applies initial set_cc gates and control change updates" {
+  let src =
+    #|<control>
+    #|set_cc64=127
+    #|<region>
+    #|sample=pedal_down.wav lokey=c4 hikey=c4 locc64=127
+    #|<region>
+    #|sample=pedal_up.wav lokey=c4 hikey=c4 hicc64=0
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let down = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(down.triggered.length(), 1)
+  assert_eq(down.triggered[0].sample, "pedal_down.wav")
+  assert_eq(down.choked_groups, [])
+  let change = state.process(@moonsfz.ControlChange(cc=64, value=0))
+  assert_eq(change.triggered.length(), 0)
+  let up = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(up.triggered.length(), 1)
+  assert_eq(up.triggered[0].sample, "pedal_up.wav")
+}
+
+///|
+test "sampler state handles first and legato trigger modes across note holds" {
+  let src =
+    #|<region>
+    #|trigger=first sample=first.wav lovel=1 hivel=127
+    #|<region>
+    #|trigger=legato sample=legato.wav lovel=1 hivel=127
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(first.triggered.map(fn(r) { r.sample }), ["first.wav"])
+  let second = state.process(@moonsfz.NoteOn(key=64, velocity=100, rand=0.5))
+  assert_eq(second.triggered.map(fn(r) { r.sample }), ["legato.wav"])
+  assert_eq(
+    state.process(@moonsfz.NoteOff(key=60, velocity=64, rand=0.5)).triggered.length(),
+    0,
+  )
+  assert_eq(
+    state.process(@moonsfz.NoteOff(key=64, velocity=64, rand=0.5)).triggered.length(),
+    0,
+  )
+  let again = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(again.triggered.map(fn(r) { r.sample }), ["first.wav"])
+}
+
+///|
+test "sampler state switches sw_last regions via keyswitch range and sw_default" {
+  let src =
+    #|<group>
+    #|sw_lokey=c1 sw_hikey=c2 sw_default=c1
+    #|<region>
+    #|sw_last=c1 sample=pizz.wav lokey=c3 hikey=c5
+    #|<region>
+    #|sw_last=c2 sample=arco.wav lokey=c3 hikey=c5
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let initial = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(initial.triggered.map(fn(r) { r.sample }), ["pizz.wav"])
+  let ks_on = state.process(@moonsfz.NoteOn(key=36, velocity=100, rand=0.5))
+  assert_eq(ks_on.triggered.length(), 0)
+  let switched = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(switched.triggered.map(fn(r) { r.sample }), ["arco.wav"])
+  let ks_back = state.process(@moonsfz.NoteOff(key=36, velocity=64, rand=0.5))
+  assert_eq(ks_back.triggered.length(), 0)
+  ignore(state.process(@moonsfz.NoteOn(key=24, velocity=100, rand=0.5)))
+  let back = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(back.triggered.map(fn(r) { r.sample }), ["pizz.wav"])
+}
+
+///|
+test "sampler state gates sw_down and sw_up regions on held keyswitch keys" {
+  let src =
+    #|<region>
+    #|sw_down=c1 sample=sustain.wav lokey=c3 hikey=c5
+    #|<region>
+    #|sw_up=c1 sample=muted.wav lokey=c3 hikey=c5
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let normal = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(normal.triggered.map(fn(r) { r.sample }), ["muted.wav"])
+  let down = state.process(@moonsfz.NoteOn(key=24, velocity=100, rand=0.5))
+  assert_eq(down.triggered.length(), 0)
+  let sustained = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(sustained.triggered.map(fn(r) { r.sample }), ["sustain.wav"])
+  ignore(state.process(@moonsfz.NoteOff(key=24, velocity=64, rand=0.5)))
+  let released = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(released.triggered.map(fn(r) { r.sample }), ["muted.wav"])
+}
+
+///|
+test "sampler state triggers release and release_key regions on note off" {
+  let src =
+    #|<region>
+    #|sample=attack.wav lokey=c4 hikey=c4 lovel=1 hivel=127
+    #|<region>
+    #|trigger=release sample=release.wav lokey=c4 hikey=c4 lovel=1 hivel=127
+    #|<region>
+    #|trigger=release_key sample=release_key.wav lokey=c4 hikey=c4 lovel=1 hivel=127
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let on = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(on.triggered.map(fn(r) { r.sample }), ["attack.wav"])
+  let off = state.process(@moonsfz.NoteOff(key=60, velocity=64, rand=0.5))
+  let off_samples = off.triggered.map(fn(r) { r.sample })
+  assert_eq(off_samples.length(), 2)
+  assert_true(off_samples.contains("release.wav"))
+  assert_true(off_samples.contains("release_key.wav"))
+}
+
+///|
+test "sampler state excludes keyswitch keys from held note counting" {
+  let src =
+    #|<group>
+    #|sw_lokey=c1 sw_hikey=c1 sw_default=c1
+    #|<region>
+    #|sw_last=c1 trigger=first sample=first.wav lokey=c3 hikey=c5
+    #|<region>
+    #|sw_last=c1 trigger=legato sample=legato.wav lokey=c3 hikey=c5
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let ks = state.process(@moonsfz.NoteOn(key=24, velocity=100, rand=0.5))
+  assert_eq(ks.triggered.length(), 0)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(first.triggered.map(fn(r) { r.sample }), ["first.wav"])
+}
+
+///|
+test "sampler state stores controller, bend, and aftertouch events without triggering" {
+  let src =
+    #|<region>
+    #|sample=a.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let cc = state.process(@moonsfz.ControlChange(cc=1, value=64))
+  assert_eq(cc.triggered.length(), 0)
+  let bend = state.process(@moonsfz.PitchBend(value=2048))
+  assert_eq(bend.triggered.length(), 0)
+  assert_eq(state.pitch_bend, 2048)
+  let chanaft = state.process(@moonsfz.ChannelAftertouch(value=32))
+  assert_eq(chanaft.triggered.length(), 0)
+  assert_eq(state.chanaft, 32)
+  let polyaft = state.process(@moonsfz.PolyAftertouch(key=60, value=12))
+  assert_eq(polyaft.triggered.length(), 0)
+  assert_eq(state.poly_aftertouch.get(60), Some(12))
+}
+
+///|
+test "sampler state end-to-end plays keyswitched legato with cc gate and release" {
+  let src =
+    #|#define $KS c1
+    #|<control>
+    #|default_path=samples\strings\
+    #|set_cc1=64
+    #|<global>
+    #|sw_lokey=$KS sw_hikey=$KS sw_default=$KS
+    #|<group>
+    #|lokey=c3 hikey=c5 lovel=1 hivel=127 locc1=64 hicc1=64
+    #|<region>
+    #|trigger=first sample=lead.wav
+    #|<region>
+    #|trigger=legato sample=legato.wav
+    #|<region>
+    #|trigger=release sample=release.wav
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(@moonsfz.validate_sfz(doc).length(), 0)
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=90, rand=0.5))
+  assert_eq(first.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/lead.wav",
+  ])
+  let legato = state.process(@moonsfz.NoteOn(key=64, velocity=90, rand=0.5))
+  assert_eq(legato.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/legato.wav",
+  ])
+  let release = state.process(@moonsfz.NoteOff(key=60, velocity=64, rand=0.5))
+  assert_eq(release.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/release.wav",
+  ])
+  ignore(state.process(@moonsfz.ControlChange(cc=1, value=0)))
+  let gated = state.process(@moonsfz.NoteOn(key=60, velocity=90, rand=0.5))
+  assert_eq(gated.triggered.length(), 0)
+}
+
+///|
+test "sampler state rotates round-robin seq positions over six triggers" {
+  let src =
+    #|<region>
+    #|seq_length=3 seq_position=1 sample=rr1.wav
+    #|<region>
+    #|seq_length=3 seq_position=2 sample=rr2.wav
+    #|<region>
+    #|seq_length=3 seq_position=3 sample=rr3.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let names : Array[String] = []
+  for i = 0; i < 6; i = i + 1 {
+    let step = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+    assert_eq(step.triggered.length(), 1)
+    names.push(step.triggered[0].sample)
+  }
+  assert_eq(names, [
+    "rr1.wav", "rr2.wav", "rr3.wav", "rr1.wav", "rr2.wav", "rr3.wav",
+  ])
+}
+
+///|
+test "sampler state seq counter only advances when region conditions match" {
+  let src =
+    #|<region>
+    #|seq_length=2 seq_position=1 lokey=c4 hikey=c4 sample=rr.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(first.triggered.length(), 1)
+  let miss = state.process(@moonsfz.NoteOn(key=62, velocity=100, rand=0.5))
+  assert_eq(miss.triggered.length(), 0)
+  let skipped = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(skipped.triggered.length(), 0)
+  let wrapped = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(wrapped.triggered.length(), 1)
+}
+
+///|
+test "sampler state applies lorand and hirand random layers" {
+  let src =
+    #|<region>
+    #|lorand=0.0 hirand=0.5 sample=low.wav
+    #|<region>
+    #|lorand=0.5 hirand=1.0 sample=high.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let low = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.0))
+  assert_eq(low.triggered.map(fn(r) { r.sample }), ["low.wav"])
+  let near_edge = state.process(
+    @moonsfz.NoteOn(key=60, velocity=100, rand=0.4999),
+  )
+  assert_eq(near_edge.triggered.map(fn(r) { r.sample }), ["low.wav"])
+  let boundary = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(boundary.triggered.map(fn(r) { r.sample }), ["high.wav"])
+  let top = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=1.0))
+  assert_eq(top.triggered.map(fn(r) { r.sample }), ["high.wav"])
+}
+
+///|
+test "sampler state filters regions by pitch bend range" {
+  let src =
+    #|<region>
+    #|lobend=-1000 hibend=1000 sample=center.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let center = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(center.triggered.length(), 1)
+  ignore(state.process(@moonsfz.PitchBend(value=1001)))
+  let high = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(high.triggered.length(), 0)
+  ignore(state.process(@moonsfz.PitchBend(value=1000)))
+  let edge = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(edge.triggered.length(), 1)
+  ignore(state.process(@moonsfz.PitchBend(value=-1001)))
+  let low = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(low.triggered.length(), 0)
+}
+
+///|
+test "sampler state filters regions by channel and poly aftertouch" {
+  let src =
+    #|<region>
+    #|lochanaft=20 hichanaft=80 sample=chan.wav
+    #|<region>
+    #|lopolyaft=10 hipolyaft=50 sample=poly.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let initial = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(initial.triggered.length(), 0)
+  ignore(state.process(@moonsfz.ChannelAftertouch(value=50)))
+  let chan = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(chan.triggered.map(fn(r) { r.sample }), ["chan.wav"])
+  ignore(state.process(@moonsfz.PolyAftertouch(key=60, value=30)))
+  let both = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(both.triggered.length(), 2)
+  let other_key = state.process(@moonsfz.NoteOn(key=64, velocity=100, rand=0.5))
+  assert_eq(other_key.triggered.length(), 1)
+}
+
+///|
+test "sampler state chokes open hi-hat when closed hi-hat triggers" {
+  let src =
+    #|<region>
+    #|lokey=42 hikey=42 group=1 off_by=2 sample=open.wav
+    #|<region>
+    #|lokey=46 hikey=46 group=2 sample=closed.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let open = state.process(@moonsfz.NoteOn(key=42, velocity=100, rand=0.5))
+  assert_eq(open.triggered.map(fn(r) { r.sample }), ["open.wav"])
+  assert_eq(open.choked_groups, [])
+  let closed = state.process(@moonsfz.NoteOn(key=46, velocity=100, rand=0.5))
+  assert_eq(closed.triggered.map(fn(r) { r.sample }), ["closed.wav"])
+  assert_eq(closed.choked_groups, [1])
+  let again = state.process(@moonsfz.NoteOn(key=46, velocity=100, rand=0.5))
+  assert_eq(again.triggered.map(fn(r) { r.sample }), ["closed.wav"])
+  assert_eq(again.choked_groups, [])
+}
+
+///|
+test "sampler state reports deduplicated sorted choked groups" {
+  let src =
+    #|<region>
+    #|lokey=60 hikey=60 group=3 off_by=2 sample=open3.wav
+    #|<region>
+    #|lokey=72 hikey=72 group=1 off_by=2 sample=open1.wav
+    #|<region>
+    #|lokey=74 hikey=74 group=1 off_by=2 sample=open1b.wav
+    #|<region>
+    #|lokey=84 hikey=84 group=2 sample=closed.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  ignore(state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5)))
+  ignore(state.process(@moonsfz.NoteOn(key=72, velocity=100, rand=0.5)))
+  ignore(state.process(@moonsfz.NoteOn(key=74, velocity=100, rand=0.5)))
+  let closed = state.process(@moonsfz.NoteOn(key=84, velocity=100, rand=0.5))
+  assert_eq(closed.triggered.map(fn(r) { r.sample }), ["closed.wav"])
+  assert_eq(closed.choked_groups, [1, 3])
+}
+
+///|
+test "sampler state clears active voices on note off before later choking" {
+  let src =
+    #|<region>
+    #|lokey=42 hikey=42 group=1 off_by=2 sample=open.wav
+    #|<region>
+    #|lokey=46 hikey=46 group=2 sample=closed.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  ignore(state.process(@moonsfz.NoteOn(key=42, velocity=100, rand=0.5)))
+  ignore(state.process(@moonsfz.NoteOff(key=42, velocity=64, rand=0.5)))
+  let closed = state.process(@moonsfz.NoteOn(key=46, velocity=100, rand=0.5))
+  assert_eq(closed.triggered.map(fn(r) { r.sample }), ["closed.wav"])
+  assert_eq(closed.choked_groups, [])
+}
+
+///|
+test "sampler state end-to-end drum kit with round robin, random layers, and choking" {
+  let src =
+    #|<control>
+    #|default_path=drums/
+    #|<group>
+    #|lovel=1 hivel=127
+    #|<region>
+    #|lokey=46 hikey=46 group=1 off_by=2 sample=open.wav
+    #|<region>
+    #|lokey=42 hikey=42 group=2 sample=closed.wav
+    #|<region>
+    #|lokey=38 hikey=38 seq_length=2 seq_position=1 sample=snare_a.wav
+    #|<region>
+    #|lokey=38 hikey=38 seq_length=2 seq_position=2 sample=snare_b.wav
+    #|<region>
+    #|lokey=36 hikey=36 lorand=0.0 hirand=0.5 sample=kick_soft.wav
+    #|<region>
+    #|lokey=36 hikey=36 lorand=0.5 hirand=0.7 sample=kick_hard.wav
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(@moonsfz.validate_sfz(doc).length(), 0)
+  let state = @moonsfz.SamplerState::new(doc)
+  let open = state.process(@moonsfz.NoteOn(key=46, velocity=100, rand=0.5))
+  assert_eq(open.triggered.map(fn(r) { r.sample }), ["drums/open.wav"])
+  let closed = state.process(@moonsfz.NoteOn(key=42, velocity=100, rand=0.5))
+  assert_eq(closed.triggered.map(fn(r) { r.sample }), ["drums/closed.wav"])
+  assert_eq(closed.choked_groups, [1])
+  let snare1 = state.process(@moonsfz.NoteOn(key=38, velocity=100, rand=0.5))
+  assert_eq(snare1.triggered.map(fn(r) { r.sample }), ["drums/snare_a.wav"])
+  let snare2 = state.process(@moonsfz.NoteOn(key=38, velocity=100, rand=0.5))
+  assert_eq(snare2.triggered.map(fn(r) { r.sample }), ["drums/snare_b.wav"])
+  let kick1 = state.process(@moonsfz.NoteOn(key=36, velocity=100, rand=0.2))
+  assert_eq(kick1.triggered.map(fn(r) { r.sample }), ["drums/kick_soft.wav"])
+  let kick2 = state.process(@moonsfz.NoteOn(key=36, velocity=100, rand=0.6))
+  assert_eq(kick2.triggered.map(fn(r) { r.sample }), ["drums/kick_hard.wav"])
+}
+
+///|
+test "document_to_json round-trips macros, sections, and escaped strings" {
+  let src =
+    #|#define $ROOT c4
+    #|#define $SPLIT 64
+    #|<control>
+    #|default_path=samples\piano\
+    #|<global>
+    #|volume=-3.5
+    #|<group>
+    #|lokey=c3 hikey=c5 pitch_keycenter=$ROOT
+    #|<region>
+    #|lovel=1 hivel=$SPLIT sample=Grand "Soft" C4.wav
+    #|<region>
+    #|lovel=65 hivel=127 sample=back\slash.wav
+  let original = @moonsfz.parse_sfz(src)
+  let encoded = @moonsfz.document_to_json(original)
+  assert_true(encoded.contains("Grand \\\"Soft\\\" C4.wav"))
+  let decoded = @moonsfz.document_from_json(encoded).unwrap()
+  assert_eq(decoded, original)
+  assert_eq(@moonsfz.format_sfz(decoded), @moonsfz.format_sfz(original))
+}
+
+///|
+test "document_to_json round-trips all header kinds and parser diagnostics" {
+  let src =
+    #|orphan=2
+    #|<control>
+    #|<global>
+    #|<master>
+    #|<group>
+    #|<region> sample=a.wav
+    #|<curve> curve_index=7
+    #|<effect>
+    #|<midi>
+    #|<sample>
+    #|<custom> foo=1
+    #|stray
+  let original = @moonsfz.parse_sfz(src)
+  assert_true(original.diagnostics.length() > 0)
+  let encoded = @moonsfz.document_to_json(original)
+  let decoded = @moonsfz.document_from_json(encoded).unwrap()
+  assert_eq(decoded, original)
+}
+
+///|
+test "document_from_json returns error for malformed JSON or schema" {
+  let invalid = @moonsfz.document_from_json("{\"sections\": [")
+  assert_true(invalid is Err(_))
+  let empty = @moonsfz.document_from_json("")
+  assert_true(empty is Err(_))
+  let wrong_shape = @moonsfz.document_from_json("[1,2,3]")
+  assert_true(wrong_shape is Err(_))
+  let missing = @moonsfz.document_from_json(
+    "{\"defines\":{},\"diagnostics\":[],\"includes\":[],\"sections\":[{\"raw_header\":\"region\"}]}",
+  )
+  assert_true(missing is Err(_))
+}
+
+///|
+test "document_to_json emits deterministic sorted defines" {
+  let src =
+    #|#define $Z 1
+    #|#define $A 2
+    #|<region> sample=a.wav volume=$A pitch_keycenter=$Z
+  let doc = @moonsfz.parse_sfz(src)
+  let json = @moonsfz.document_to_json(doc)
+  assert_eq(json, @moonsfz.document_to_json(doc))
+  let ordered = match (json.find("\"$A\""), json.find("\"$Z\"")) {
+    (Some(a_idx), Some(z_idx)) => a_idx < z_idx
+    _ => false
+  }
+  assert_true(ordered)
+}
+
+///|
+test "document_to_json matches snapshot for minimal region" {
+  let doc = @moonsfz.parse_sfz("<region> sample=a.wav")
+  assert_eq(
+    @moonsfz.document_to_json(doc),
+    "{\"defines\":{},\"diagnostics\":[],\"includes\":[],\"sections\":[{\"column\":1,\"kind\":\"region\",\"line\":1,\"opcodes\":[{\"column\":10,\"line\":1,\"name\":\"sample\",\"raw_value\":\"a.wav\"}],\"raw_header\":\"region\"}]}",
+  )
+}
+
+///|
+test "resolved_regions_to_json matches snapshot" {
+  let src =
+    #|<control>
+    #|default_path=samples/
+    #|<region>
+    #|sample=piano.wav lokey=c3 hikey=c5 pitch_keycenter=c4 volume=-2.5 pan=25 transpose=2 tune=-10 loop_mode=loop_continuous trigger=attack
+  let regions = @moonsfz.resolve_regions(@moonsfz.parse_sfz(src))
+  assert_eq(
+    @moonsfz.resolved_regions_to_json(regions),
+    "[{\"hikey\":72,\"hivel\":127,\"lokey\":48,\"loop_mode\":\"loop_continuous\",\"lovel\":0,\"opcodes\":{\"hikey\":\"c5\",\"lokey\":\"c3\",\"loop_mode\":\"loop_continuous\",\"pan\":\"25\",\"pitch_keycenter\":\"c4\",\"sample\":\"piano.wav\",\"transpose\":\"2\",\"trigger\":\"attack\",\"tune\":\"-10\",\"volume\":\"-2.5\"},\"pan\":25,\"pitch_keycenter\":60,\"region_index\":0,\"sample\":\"samples/piano.wav\",\"transpose\":2,\"trigger\":\"attack\",\"tune\":-10,\"volume\":-2.5}]",
+  )
+}
+
+///|
+test "resolved_regions_to_json handles empty and multiple regions" {
+  assert_eq(@moonsfz.resolved_regions_to_json([]), "[]")
+  let doc = @moonsfz.parse_sfz("<region> sample=a.wav\n<region> sample=b.wav")
+  let json = @moonsfz.resolved_regions_to_json(@moonsfz.resolve_regions(doc))
+  let first = json.find("\"region_index\":0")
+  let second = json.find("\"region_index\":1")
+  let ordered = match (first, second) {
+    (Some(a_idx), Some(b_idx)) => a_idx < b_idx
+    _ => false
+  }
+  assert_true(ordered)
+}
+
+///|
+fn fixture_strings_files() -> Map[String, String] {
+  let files : Map[String, String] = Map([])
+  files["instruments/strings.sfz"] = (
+    #|<control>
+    #|default_path=samples/strings/
+    #|set_cc1=64
+    #|#include "../shared/keyswitch.sfzh"
+    #|#include "../shared/roundrobin.sfzh"
+  )
+  files["shared/keyswitch.sfzh"] = (
+    #|#define $KS c1
+    #|<global>
+    #|sw_lokey=$KS sw_hikey=$KS sw_default=$KS
+  )
+  files["shared/roundrobin.sfzh"] = (
+    #|<group>
+    #|lokey=c3 hikey=c5 lovel=1 hivel=127 locc1=64 hicc1=127
+    #|<region>
+    #|sw_last=$KS seq_length=2 seq_position=1 sample=lead_a.wav
+    #|<region>
+    #|sw_last=$KS seq_length=2 seq_position=2 sample=lead_b.wav
+  )
+  files
+}
+
+///|
+test "end-to-end includes strings keyswitch expression and round robin" {
+  let files = fixture_strings_files()
+  let doc = @moonsfz.parse_sfz_with_includes("instruments/strings.sfz", files)
+  assert_eq(doc.diagnostics.length(), 0)
+  assert_eq(doc.includes, ["shared/keyswitch.sfzh", "shared/roundrobin.sfzh"])
+  assert_eq(@moonsfz.validate_sfz(doc).length(), 0)
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=90, rand=0.5))
+  assert_eq(first.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/lead_a.wav",
+  ])
+  let second = state.process(@moonsfz.NoteOn(key=64, velocity=90, rand=0.5))
+  assert_eq(second.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/lead_b.wav",
+  ])
+  let third = state.process(@moonsfz.NoteOn(key=60, velocity=90, rand=0.5))
+  assert_eq(third.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/lead_a.wav",
+  ])
+  ignore(state.process(@moonsfz.ControlChange(cc=1, value=0)))
+  let gated = state.process(@moonsfz.NoteOn(key=64, velocity=90, rand=0.5))
+  assert_eq(gated.triggered.length(), 0)
+  ignore(state.process(@moonsfz.ControlChange(cc=1, value=127)))
+  let resumed = state.process(@moonsfz.NoteOn(key=64, velocity=90, rand=0.5))
+  assert_eq(resumed.triggered.map(fn(r) { r.sample }), [
+    "samples/strings/lead_b.wav",
+  ])
+}
+
+///|
+test "end-to-end drum kit enforces one_shot and open hi-hat choking" {
+  let src =
+    #|<control>
+    #|default_path=drums/
+    #|<group>
+    #|lovel=1 hivel=127
+    #|<region>
+    #|lokey=42 hikey=42 group=2 sample=closed.wav loop_mode=one_shot
+    #|<region>
+    #|lokey=46 hikey=46 group=1 off_by=2 sample=open.wav loop_mode=one_shot
+    #|<region>
+    #|lokey=36 hikey=36 sample=kick.wav loop_mode=one_shot trigger=attack
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(@moonsfz.validate_sfz(doc).length(), 0)
+  let state = @moonsfz.SamplerState::new(doc)
+  let open = state.process(@moonsfz.NoteOn(key=46, velocity=100, rand=0.5))
+  assert_eq(open.triggered.map(fn(r) { r.sample }), ["drums/open.wav"])
+  assert_eq(open.triggered[0].loop_mode, "one_shot")
+  let closed = state.process(@moonsfz.NoteOn(key=42, velocity=100, rand=0.5))
+  assert_eq(closed.triggered.map(fn(r) { r.sample }), ["drums/closed.wav"])
+  assert_eq(closed.choked_groups, [1])
+  let kick = state.process(@moonsfz.NoteOn(key=36, velocity=100, rand=0.5))
+  assert_eq(kick.triggered.map(fn(r) { r.sample }), ["drums/kick.wav"])
+  let off = state.process(@moonsfz.NoteOff(key=36, velocity=64, rand=0.5))
+  assert_eq(off.triggered.length(), 0)
+}
+
+///|
+test "strict v1 and v2 lint comparison covers headers, opcodes, and vendor extensions" {
+  let v1_doc = @moonsfz.parse_sfz(
+    "<region> sample=a.wav key=c4 loop_mode=no_loop",
+  )
+  let strict_v1 : @moonsfz.LintOptions = {
+    max_version: Some(@moonsfz.V1),
+    allow_vendor_extensions: false,
+  }
+  assert_eq(@moonsfz.validate_sfz_with_options(v1_doc, strict_v1).length(), 0)
+  let v2_doc = @moonsfz.parse_sfz(
+    (
+      #|<control>
+      #|set_cc1=64
+      #|<global>
+      #|ampeg_release=0.2
+      #|<region>
+      #|sample=b.wav sw_default=c4
+    ),
+  )
+  let v2_std = @moonsfz.validate_sfz_with_options(
+    v2_doc,
+    @moonsfz.default_lint_options(),
+  )
+  assert_eq(v2_std.length(), 0)
+  let v2_under_v1 = @moonsfz.validate_sfz_with_options(v2_doc, strict_v1)
+  let mut e013 = 0
+  for d in v2_under_v1 {
+    if d.code == "E013" {
+      e013 = e013 + 1
+    }
+  }
+  assert_true(e013 >= 2)
+  let vendor_doc = @moonsfz.parse_sfz("<region> sample=c.wav amp_attack=2")
+  let vendor_default = @moonsfz.validate_sfz_with_options(
+    vendor_doc,
+    @moonsfz.default_lint_options(),
+  )
+  let vendor_codes = vendor_default.map(fn(d) { d.code })
+  assert_true(vendor_codes.contains("W003"))
+  let permissive : @moonsfz.LintOptions = {
+    max_version: None,
+    allow_vendor_extensions: true,
+  }
+  assert_eq(
+    @moonsfz.validate_sfz_with_options(vendor_doc, permissive).length(),
+    0,
+  )
+}
+
+///|
+test "malformed and boundary inputs are tolerated" {
+  let malformed = @moonsfz.parse_sfz(
+    (
+      #|#define
+      #|#include
+      #|<region
+      #|sample=a.wav
+      #|!!!
+      #|/* open
+    ),
+  )
+  let codes = malformed.diagnostics.map(fn(d) { d.code })
+  assert_true(codes.contains("E000"))
+  assert_true(codes.contains("E004"))
+  assert_true(codes.contains("E005"))
+  assert_true(codes.contains("E006"))
+  assert_true(codes.contains("E007"))
+  assert_true(codes.contains("E001"))
+  let empty = @moonsfz.parse_sfz("")
+  assert_eq(@moonsfz.resolve_regions(empty).length(), 0)
+  assert_eq(@moonsfz.validate_sfz(empty).length(), 0)
+  let empty_state = @moonsfz.SamplerState::new(empty)
+  assert_eq(
+    empty_state.process(@moonsfz.NoteOn(key=200, velocity=0, rand=1.0)).triggered.length(),
+    0,
+  )
+  assert_eq(
+    empty_state.process(@moonsfz.ControlChange(cc=200, value=300)).triggered.length(),
+    0,
+  )
+  assert_eq(
+    empty_state.process(@moonsfz.NoteOff(key=-5, velocity=0, rand=0.0)).triggered.length(),
+    0,
+  )
+  let extremes = @moonsfz.parse_sfz(
+    "<region> sample=edge.wav lokey=0 hikey=127 lovel=1 hivel=127",
+  )
+  assert_eq(@moonsfz.validate_sfz(extremes).length(), 0)
+  let extreme_state = @moonsfz.SamplerState::new(extremes)
+  assert_eq(
+    extreme_state.process(@moonsfz.NoteOn(key=0, velocity=1, rand=0.0)).triggered.length(),
+    1,
+  )
+  assert_eq(
+    extreme_state.process(@moonsfz.NoteOn(key=127, velocity=127, rand=1.0)).triggered.length(),
+    1,
+  )
+  assert_eq(
+    extreme_state.process(@moonsfz.NoteOn(key=0, velocity=0, rand=0.5)).triggered.length(),
+    0,
+  )
+}
+
+///|
+test "validate_sfz_with_options checks modulated cc indices against version limits" {
+  let volume_doc = @moonsfz.parse_sfz("<region> sample=a.wav volume_oncc999=10")
+  let v1 : @moonsfz.LintOptions = {
+    max_version: Some(@moonsfz.V1),
+    allow_vendor_extensions: false,
+  }
+  let v2 : @moonsfz.LintOptions = {
+    max_version: Some(@moonsfz.V2),
+    allow_vendor_extensions: false,
+  }
+  assert_true(
+    @moonsfz.validate_sfz_with_options(volume_doc, v1)
+    .map(fn(d) { d.code })
+    .contains("E010"),
+  )
+  assert_true(
+    @moonsfz.validate_sfz_with_options(volume_doc, v2)
+    .map(fn(d) { d.code })
+    .contains("E010"),
+  )
+  let attack_doc = @moonsfz.parse_sfz(
+    "<region> sample=a.wav ampeg_attack_oncc135=10",
+  )
+  assert_true(
+    @moonsfz.validate_sfz_with_options(attack_doc, v1)
+    .map(fn(d) { d.code })
+    .contains("E010"),
+  )
+  let v2_diags = @moonsfz.validate_sfz_with_options(attack_doc, v2)
+  assert_eq(v2_diags.length(), 0)
+  let vendor : @moonsfz.LintOptions = {
+    max_version: None,
+    allow_vendor_extensions: true,
+  }
+  let edge_doc = @moonsfz.parse_sfz(
+    "<region> sample=a.wav ampeg_attack_oncc155=10 ampeg_attack_oncc156=10",
+  )
+  let edge_diags = @moonsfz.validate_sfz_with_options(edge_doc, vendor)
+  let mut e010 = 0
+  for d in edge_diags {
+    if d.code == "E010" {
+      e010 = e010 + 1
+    }
+  }
+  assert_eq(e010, 1)
+}
+
+///|
+test "sampler state does not self-choke layered regions from one note on" {
+  let src =
+    #|<region>
+    #|lokey=60 hikey=60 group=2 off_by=2 off_mode=normal sample=layer_a.wav
+    #|<region>
+    #|lokey=60 hikey=60 group=2 off_by=2 off_mode=fast sample=layer_b.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(first.triggered.map(fn(r) { r.sample }), [
+    "layer_a.wav", "layer_b.wav",
+  ])
+  assert_eq(first.choked_groups, [])
+  assert_eq(first.choked_off_modes, [])
+  let second = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(second.triggered.map(fn(r) { r.sample }), [
+    "layer_a.wav", "layer_b.wav",
+  ])
+  assert_eq(second.choked_groups, [2])
+  assert_eq(second.choked_off_modes, [(2, "fast"), (2, "normal")])
+}
+
+///|
+test "sampler state removes ungrouped voices matched by off_by" {
+  let src =
+    #|<region>
+    #|lokey=50 hikey=50 off_by=3 sample=orphan.wav
+    #|<region>
+    #|lokey=52 hikey=52 group=3 sample=choker.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let state = @moonsfz.SamplerState::new(doc)
+  ignore(state.process(@moonsfz.NoteOn(key=50, velocity=100, rand=0.5)))
+  assert_eq(state.active_voices.length(), 1)
+  let choked = state.process(@moonsfz.NoteOn(key=52, velocity=100, rand=0.5))
+  assert_eq(choked.choked_groups, [])
+  assert_eq(choked.choked_off_modes, [])
+  assert_eq(state.active_voices.length(), 1)
+  assert_eq(state.active_voices[0].0, 52)
+}
+
+///|
+test "expand_defines_in_line matches glued underscore suffix by prefix" {
+  let src =
+    #|#define $ART pizz
+    #|<region> sample=violin_$ART_c4.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let regions = @moonsfz.resolve_regions(doc)
+  assert_eq(regions.length(), 1)
+  assert_eq(regions[0].sample, "violin_pizz_c4.wav")
+  let longest_src =
+    #|#define $ART pizz
+    #|#define $ART_LONG legato
+    #|<region> sample=violin_$ART_LONG_c4.wav
+    #|<region> sample=violin_$ART_c4.wav
+  let longest_doc = @moonsfz.parse_sfz(longest_src)
+  let longest = @moonsfz.resolve_regions(longest_doc)
+  assert_eq(longest.map(fn(r) { r.sample }), [
+    "violin_legato_c4.wav", "violin_pizz_c4.wav",
+  ])
+}
+
+///|
+test "include-expanded document round-trips through JSON" {
+  let doc = @moonsfz.parse_sfz_with_includes(
+    "instruments/strings.sfz",
+    fixture_strings_files(),
+  )
+  let restored = @moonsfz.document_from_json(@moonsfz.document_to_json(doc)).unwrap()
+  assert_eq(restored, doc)
+  assert_eq(@moonsfz.format_sfz(restored), @moonsfz.format_sfz(doc))
+}

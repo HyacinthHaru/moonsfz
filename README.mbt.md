@@ -42,12 +42,50 @@ test {
 }
 ```
 
+```mbt check
+///|
+test {
+  let files : Map[String, String] = Map([])
+  files["instruments/strings.sfz"] = (
+    #|<control>
+    #|default_path=samples/
+    #|set_cc1=127
+    #|#include "../shared/keyswitch.sfzh"
+    #|<region>
+    #|sw_last=c1 trigger=first sample=lead.wav
+    #|<region>
+    #|sw_last=c1 trigger=legato sample=legato.wav
+    #|<region>
+    #|lokey=46 hikey=46 group=1 off_by=2 sample=hat_open.wav
+    #|<region>
+    #|lokey=42 hikey=42 group=2 sample=hat_closed.wav
+  )
+  files["shared/keyswitch.sfzh"] = (
+    #|<global>
+    #|sw_lokey=c1 sw_hikey=c1 sw_default=c1
+  )
+  let doc = @moonsfz.parse_sfz_with_includes("instruments/strings.sfz", files)
+  assert_eq(
+    @moonsfz.validate_sfz_with_options(doc, @moonsfz.default_lint_options()).length(),
+    0,
+  )
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(first.triggered[0].sample, "samples/lead.wav")
+  let legato = state.process(@moonsfz.NoteOn(key=64, velocity=100, rand=0.5))
+  assert_eq(legato.triggered[0].sample, "samples/legato.wav")
+  ignore(state.process(@moonsfz.NoteOn(key=46, velocity=100, rand=0.5)))
+  let choked = state.process(@moonsfz.NoteOn(key=42, velocity=100, rand=0.5))
+  assert_eq(choked.choked_groups, [1])
+}
+```
+
 ## 运行与测试 / Build & Verify
 
 ```bash
 moon check --deny-warn     # 严格静态类型与零警告检查
 moon test --target all     # 在 wasm / wasm-gc / js / native 四后端运行测试套件
-moon run cmd/main          # 运行双层力度钢琴采样触发 CLI 示例
+moon run cmd/main          # 运行多文件 #include、规范检查、触发状态机与 JSON 导出综合示例
 moon fmt                   # 代码格式化
 ```
 
@@ -64,13 +102,13 @@ moon fmt                   # 代码格式化
 - [x] **Milestone 1 — 基础语法树、解析与初版检查 (`v0.1.0`)**
   - `SfzDocument` / `SfzSection` / `SfzOpcode` / `ResolvedRegion` / `SfzDiagnostic` 数据结构与行列位置记录
   - 注释剥离、含空格路径解析、`#define` 顺序宏展开、路径归一化、IPN 音名正反向转换、基础范围检查、`resolve_regions` 与 `format_sfz`
-- [ ] **Milestone 2 — `#include` 内存文件表展开与 `<control>` 偏移参数 (`v0.2.0`)**
+- [x] **Milestone 2 — `#include` 内存文件表展开与 `<control>` 偏移参数 (`v0.2.0`)**
   - 基于 `Map[String, String]` 的 `#include`（`.sfz` / `.sfzh`）递归展开、相对路径规范化与循环引用检查
   - `<control>` 区块 `octave_offset`、`note_offset` 与 `set_ccN` 默认状态处理
-- [ ] **Milestone 3 — `syntax.yml` 全量 SFZ v1/v2 Opcode 规则表与版本检查 (`v0.3.0`)**
+- [x] **Milestone 3 — `syntax.yml` 全量 SFZ v1/v2 Opcode 规则表与版本检查 (`v0.3.0`)**
   - 收录 `syntax.yml` 全部 397 条 `SFZ v1` / `SFZ v2` 标准 Opcode 规则与带编号指令归一化匹配，补齐 `<curve>` 引用检查
   - 支持 `v1` / `v2` 目标版本检查、私有扩展标记与未知指令拼写提示
-- [ ] **Milestone 4 — 有状态触发/互斥引擎与 JSON 导入导出 (`v1.0.0`)**
+- [x] **Milestone 4 — 有状态触发/互斥引擎与 JSON 导入导出 (`v1.0.0`)**
   - 实现 `first` / `legato` 连奏计数、`sw_*` Keyswitch 状态、CC / 弯音 / 触后门限、`seq_length` / `seq_position` 轮询、`lorand` / `hirand` 随机门限与 `group` / `off_by` / `off_mode` 互斥组关断状态机
   - 支持 JSON 导入导出与规范对照测试集
 

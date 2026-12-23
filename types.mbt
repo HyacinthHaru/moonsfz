@@ -189,3 +189,24 @@ pub(all) struct LintOptions {
   max_version : SfzSpecVersion?
   allow_vendor_extensions : Bool
 }
+
+///|
+/// Incoming MIDI event processed by the stateful sampler engine.
+#derive(Eq, Debug)
+pub(all) enum MidiEvent {
+  NoteOn(key~ : Int32, velocity~ : Int32, rand~ : Double)
+  NoteOff(key~ : Int32, velocity~ : Int32, rand~ : Double)
+  ControlChange(cc~ : Int32, value~ : Int32)
+  PitchBend(value~ : Int32)
+  ChannelAftertouch(value~ : Int32)
+  PolyAftertouch(key~ : Int32, value~ : Int32)
+}
+
+///|
+/// Result of processing one MIDI event in `SamplerState`.
+#derive(Eq, Debug)
+pub(all) struct EngineStepResult {
+  triggered : Array[ResolvedRegion]
+  choked_groups : Array[Int32]
+  choked_off_modes : Array[(Int32, String)]
+}

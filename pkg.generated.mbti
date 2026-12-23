@@ -10,6 +10,10 @@ pub fn count_standard_opcodes(SfzSpecVersion) -> Int32
 
 pub fn default_lint_options() -> LintOptions
 
+pub fn document_from_json(String) -> Result[SfzDocument, String]
+
+pub fn document_to_json(SfzDocument) -> String
+
 pub fn extract_control_state(SfzDocument) -> ControlState
 
 pub fn format_midi_note(Int32) -> String?
@@ -34,6 +38,8 @@ pub fn parse_sfz_with_includes(String, Map[String, String]) -> SfzDocument
 
 pub fn resolve_regions(SfzDocument) -> Array[ResolvedRegion]
 
+pub fn resolved_regions_to_json(Array[ResolvedRegion]) -> String
+
 pub fn validate_sfz(SfzDocument) -> Array[SfzDiagnostic]
 
 pub fn validate_sfz_with_options(SfzDocument, LintOptions) -> Array[SfzDiagnostic]
@@ -56,6 +62,13 @@ pub(all) enum DiagnosticSeverity {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct EngineStepResult {
+  triggered : Array[ResolvedRegion]
+  choked_groups : Array[Int32]
+  choked_off_modes : Array[(Int32, String)]
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct LintOptions {
   max_version : SfzSpecVersion?
   allow_vendor_extensions : Bool
@@ -70,6 +83,16 @@ pub(all) struct MatchedRegion {
   lovel : Int32
   hivel : Int32
   pitch_keycenter : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MidiEvent {
+  NoteOn(key~ : Int32, velocity~ : Int32, rand~ : Double)
+  NoteOff(key~ : Int32, velocity~ : Int32, rand~ : Double)
+  ControlChange(cc~ : Int32, value~ : Int32)
+  PitchBend(value~ : Int32)
+  ChannelAftertouch(value~ : Int32)
+  PolyAftertouch(key~ : Int32, value~ : Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -114,6 +137,24 @@ pub(all) struct ResolvedRegion {
   trigger : String
   opcodes : Map[String, String]
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SamplerState {
+  regions : Array[ResolvedRegion]
+  cc_values : FixedArray[Int32]
+  mut pitch_bend : Int32
+  mut chanaft : Int32
+  poly_aftertouch : Map[Int32, Int32]
+  held_keys : Map[Int32, Bool]
+  mut held_performance_count : Int32
+  mut last_keyswitch_key : Int32?
+  keyswitch_ranges : Array[(Int32, Int32)]
+  keyswitch_keys : Array[Int32]
+  seq_counters : FixedArray[Int32]
+  active_voices : Array[(Int32, Int32?, Int32?, String)]
+}
+pub fn SamplerState::new(SfzDocument) -> Self
+pub fn SamplerState::process(Self, MidiEvent) -> EngineStepResult
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SfzDiagnostic {
