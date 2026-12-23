@@ -6,13 +6,23 @@ import {
 }
 
 // Values
+pub fn count_standard_opcodes(SfzSpecVersion) -> Int32
+
+pub fn default_lint_options() -> LintOptions
+
 pub fn extract_control_state(SfzDocument) -> ControlState
 
 pub fn format_midi_note(Int32) -> String?
 
 pub fn format_sfz(SfzDocument) -> String
 
+pub fn header_spec_version(SfzHeaderKind) -> SfzSpecVersion?
+
+pub fn lookup_opcode_spec(String) -> OpcodeSpec?
+
 pub fn match_regions(SfzDocument, TriggerEvent) -> Array[MatchedRegion]
+
+pub fn normalize_opcode_name(String) -> NormalizedOpcode
 
 pub fn normalize_sample_path(String, String) -> String
 
@@ -25,6 +35,8 @@ pub fn parse_sfz_with_includes(String, Map[String, String]) -> SfzDocument
 pub fn resolve_regions(SfzDocument) -> Array[ResolvedRegion]
 
 pub fn validate_sfz(SfzDocument) -> Array[SfzDiagnostic]
+
+pub fn validate_sfz_with_options(SfzDocument, LintOptions) -> Array[SfzDiagnostic]
 
 // Errors
 
@@ -44,6 +56,12 @@ pub(all) enum DiagnosticSeverity {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct LintOptions {
+  max_version : SfzSpecVersion?
+  allow_vendor_extensions : Bool
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct MatchedRegion {
   region_index : Int32
   sample : String
@@ -52,6 +70,31 @@ pub(all) struct MatchedRegion {
   lovel : Int32
   hivel : Int32
   pitch_keycenter : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NormalizedOpcode {
+  pattern : String
+  numbers : Array[(String, Int32)]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpcodeSpec {
+  pattern : String
+  version : SfzSpecVersion
+  value_type : OpcodeValueType
+  min_val : Double?
+  max_val : Double?
+  options : Array[String]
+  accepts_note_name : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OpcodeValueType {
+  Integer
+  Float
+  Text
+  Any
 }
 
 #derive(Eq, @debug.Debug)
@@ -116,6 +159,17 @@ pub(all) struct SfzSection {
   raw_header : String
   opcodes : Array[SfzOpcode]
   span : SourceSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SfzSpecVersion {
+  V1
+  V2
+  Aria
+  Cakewalk
+  CakewalkV2
+  LinuxSampler
+  Sfizz
 }
 
 #derive(Eq, @debug.Debug)

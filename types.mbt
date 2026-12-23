@@ -137,3 +137,55 @@ pub(all) struct ResolvedRegion {
   trigger : String
   opcodes : Map[String, String]
 }
+
+///|
+/// Normalized opcode name with ordered numeric placeholder bindings.
+#derive(Eq, Debug)
+pub(all) struct NormalizedOpcode {
+  pattern : String
+  numbers : Array[(String, Int32)]
+}
+
+///|
+/// SFZ specification provenance for an opcode or section header.
+#derive(Eq, Debug)
+pub(all) enum SfzSpecVersion {
+  V1
+  V2
+  Aria
+  Cakewalk
+  CakewalkV2
+  LinuxSampler
+  Sfizz
+}
+
+///|
+/// Value type category of an SFZ opcode.
+#derive(Eq, Debug)
+pub(all) enum OpcodeValueType {
+  Integer
+  Float
+  Text
+  Any
+}
+
+///|
+/// Static specification entry for a normalized SFZ opcode pattern.
+#derive(Eq, Debug)
+pub(all) struct OpcodeSpec {
+  pattern : String
+  version : SfzSpecVersion
+  value_type : OpcodeValueType
+  min_val : Double?
+  max_val : Double?
+  options : Array[String]
+  accepts_note_name : Bool
+}
+
+///|
+/// Options controlling semantic lint behavior and version compatibility.
+#derive(Eq, Debug)
+pub(all) struct LintOptions {
+  max_version : SfzSpecVersion?
+  allow_vendor_extensions : Bool
+}
