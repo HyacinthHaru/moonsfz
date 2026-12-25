@@ -87,6 +87,24 @@ pub(all) struct SfzDocument {
 }
 
 ///|
+/// Source location resolved back to an original file through cross-file
+/// include expansion.
+#derive(Eq, Debug)
+pub(all) struct ResolvedSpan {
+  file : String
+  line : Int32
+  column : Int32
+}
+
+///|
+/// Parse result bundled with per-expanded-line origin mapping.
+#derive(Eq, Debug)
+pub(all) struct SfzParseBundle {
+  document : SfzDocument
+  line_origins : Array[(String, Int32)]
+}
+
+///|
 /// Effective `<control>` state including pitch offsets and initial CC values.
 #derive(Eq, Debug)
 pub(all) struct ControlState {
@@ -200,6 +218,33 @@ pub(all) enum MidiEvent {
   PitchBend(value~ : Int32)
   ChannelAftertouch(value~ : Int32)
   PolyAftertouch(key~ : Int32, value~ : Int32)
+}
+
+///|
+/// Lossless concrete syntax tree node preserving comments and unexpanded
+/// macro references.
+#derive(Eq, Debug)
+pub(all) enum CstNode {
+  CstBlankLine
+  CstLineComment(text~ : String)
+  CstBlockComment(text~ : String)
+  CstDefine(key~ : String, raw_value~ : String, trailing_comment~ : String?)
+  CstInclude(raw_path~ : String, trailing_comment~ : String?)
+  CstHeader(raw_name~ : String, trailing_comment~ : String?)
+  CstOpcode(
+    raw_name~ : String,
+    raw_value~ : String,
+    quoted~ : Bool,
+    trailing_comment~ : String?,
+  )
+}
+
+///|
+/// Lossless CST for an SFZ source string together with parse diagnostics.
+#derive(Eq, Debug)
+pub(all) struct SfzCst {
+  nodes : Array[CstNode]
+  diagnostics : Array[SfzDiagnostic]
 }
 
 ///|

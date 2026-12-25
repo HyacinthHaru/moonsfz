@@ -16,9 +16,15 @@ pub fn document_to_json(SfzDocument) -> String
 
 pub fn extract_control_state(SfzDocument) -> ControlState
 
+pub fn format_bundle_diagnostic(SfzParseBundle, SfzDiagnostic) -> String
+
 pub fn format_midi_note(Int32) -> String?
 
 pub fn format_sfz(SfzDocument) -> String
+
+pub fn format_sfz_cst(SfzCst) -> String
+
+pub fn format_sfz_lossless(String) -> String
 
 pub fn header_spec_version(SfzHeaderKind) -> SfzSpecVersion?
 
@@ -34,9 +40,15 @@ pub fn parse_midi_note(String) -> Int32?
 
 pub fn parse_sfz(String) -> SfzDocument
 
+pub fn parse_sfz_bundle_with_includes(String, Map[String, String]) -> SfzParseBundle
+
+pub fn parse_sfz_cst(String) -> SfzCst
+
 pub fn parse_sfz_with_includes(String, Map[String, String]) -> SfzDocument
 
 pub fn resolve_regions(SfzDocument) -> Array[ResolvedRegion]
+
+pub fn resolve_span(SfzParseBundle, SourceSpan) -> ResolvedSpan
 
 pub fn resolved_regions_to_json(Array[ResolvedRegion]) -> String
 
@@ -53,6 +65,17 @@ pub(all) struct ControlState {
   octave_offset : Int32
   note_offset : Int32
   initial_cc : Map[Int32, Int32]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CstNode {
+  CstBlankLine
+  CstLineComment(text~ : String)
+  CstBlockComment(text~ : String)
+  CstDefine(key~ : String, raw_value~ : String, trailing_comment~ : String?)
+  CstInclude(raw_path~ : String, trailing_comment~ : String?)
+  CstHeader(raw_name~ : String, trailing_comment~ : String?)
+  CstOpcode(raw_name~ : String, raw_value~ : String, quoted~ : Bool, trailing_comment~ : String?)
 }
 
 #derive(Eq, @debug.Debug)
@@ -139,6 +162,13 @@ pub(all) struct ResolvedRegion {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ResolvedSpan {
+  file : String
+  line : Int32
+  column : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct SamplerState {
   regions : Array[ResolvedRegion]
   cc_values : FixedArray[Int32]
@@ -155,6 +185,12 @@ pub(all) struct SamplerState {
 }
 pub fn SamplerState::new(SfzDocument) -> Self
 pub fn SamplerState::process(Self, MidiEvent) -> EngineStepResult
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SfzCst {
+  nodes : Array[CstNode]
+  diagnostics : Array[SfzDiagnostic]
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SfzDiagnostic {
@@ -192,6 +228,12 @@ pub(all) struct SfzOpcode {
   name : String
   raw_value : String
   span : SourceSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SfzParseBundle {
+  document : SfzDocument
+  line_origins : Array[(String, Int32)]
 }
 
 #derive(Eq, @debug.Debug)

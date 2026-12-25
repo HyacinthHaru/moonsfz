@@ -1738,3 +1738,286 @@ test "include-expanded document round-trips through JSON" {
   assert_eq(restored, doc)
   assert_eq(@moonsfz.format_sfz(restored), @moonsfz.format_sfz(doc))
 }
+
+///|
+test "utf-8 bom is stripped for entry source and included files" {
+  let bom = "\u{FEFF}"
+  let doc = @moonsfz.parse_sfz(
+    bom + "<control>\ndefault_path=samples/\n<region> sample=c4.wav",
+  )
+  assert_eq(doc.diagnostics.length(), 0)
+  assert_eq(doc.sections.length(), 2)
+  assert_eq(doc.sections[0].kind, @moonsfz.Control)
+  assert_eq(doc.sections[0].opcodes[0].raw_value, "samples/")
+  assert_eq(doc.sections[1].opcodes[0].raw_value, "c4.wav")
+  let files : Map[String, String] = {
+    "main.sfz": bom + "#include \"sub.sfzh\"\n<region> sample=main.wav\n",
+    "sub.sfzh": bom + "<group> volume=-3\n",
+  }
+  let bundle = @moonsfz.parse_sfz_bundle_with_includes("main.sfz", files)
+  assert_eq(bundle.document.diagnostics.length(), 0)
+  assert_eq(bundle.document.sections.length(), 2)
+  assert_eq(bundle.document.sections[0].kind, @moonsfz.Group)
+  assert_eq(bundle.document.sections[1].opcodes[0].raw_value, "main.wav")
+}
+
+///|
+test "nested #define expands right-hand side against active defines" {
+  let src =
+    #|#define $DIR samples
+    #|#define $PIANO $DIR/piano
+    #|<region> sample=$PIANO/c4.wav
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(doc.diagnostics.length(), 0)
+  assert_eq(doc.defines.get("$DIR"), Some("samples"))
+  assert_eq(doc.defines.get("$PIANO"), Some("samples/piano"))
+  let regions = @moonsfz.resolve_regions(doc)
+  assert_eq(regions.length(), 1)
+  assert_eq(regions[0].sample, "samples/piano/c4.wav")
+}
+
+///|
+test "quoted opcode values keep spaces, equals, and angle brackets" {
+  let src =
+    #|<control> default_path="samples/Grand Piano/"
+    #|<region> sample="my = <weird> piano.wav" lokey=60
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(doc.diagnostics.length(), 0)
+  assert_eq(doc.sections[0].opcodes[0].name, "default_path")
+  assert_eq(doc.sections[0].opcodes[0].raw_value, "samples/Grand Piano/")
+  assert_eq(doc.sections[1].opcodes[0].name, "sample")
+  assert_eq(doc.sections[1].opcodes[0].raw_value, "my = <weird> piano.wav")
+  assert_eq(doc.sections[1].opcodes[1].name, "lokey")
+  assert_eq(doc.sections[1].opcodes[1].raw_value, "60")
+  let regions = @moonsfz.resolve_regions(doc)
+  assert_eq(regions[0].sample, "samples/Grand Piano/my = <weird> piano.wav")
+  let unclosed = @moonsfz.parse_sfz("<region> sample=\"unterminated.wav")
+  assert_true(unclosed.diagnostics.map(fn(d) { d.code }).contains("E007"))
+}
+
+///|
+test "preprocessor expands macros in #include directive paths" {
+  let files : Map[String, String] = {
+    "instruments/main.sfz": (
+      #|#define $SHARED ../shared
+      #|#include "$SHARED/vel.sfzh"
+      #|<region> sample=after.wav
+    ),
+    "shared/vel.sfzh": (
+      #|<group> volume=-3
+    ),
+  }
+  let bundle = @moonsfz.parse_sfz_bundle_with_includes(
+    "instruments/main.sfz", files,
+  )
+  assert_eq(bundle.document.diagnostics.length(), 0)
+  assert_eq(bundle.document.includes, ["shared/vel.sfzh"])
+  assert_eq(bundle.document.sections.length(), 2)
+  assert_eq(bundle.document.sections[0].kind, @moonsfz.Group)
+  assert_eq(bundle.document.sections[1].opcodes[0].raw_value, "after.wav")
+}
+
+///|
+test "bundle source map resolves nested include E003 to origin file line" {
+  let files : Map[String, String] = {
+    "main.sfz": "#include \"shared/mid.sfzh\"\n<region> sample=root.wav\n",
+    "shared/mid.sfzh": "#include \"sub.sfzh\"\n",
+    "shared/sub.sfzh": (
+      #|<control>
+      #|octave_offset=0
+      #|<region>
+      #|lokey=90 hikey=40 sample=bad.wav
+    ),
+  }
+  let bundle = @moonsfz.parse_sfz_bundle_with_includes("main.sfz", files)
+  assert_eq(bundle.document.diagnostics.length(), 0)
+  let lint = @moonsfz.validate_sfz(bundle.document)
+  let mut found : @moonsfz.SfzDiagnostic? = None
+  for d in lint {
+    if d.code == "E003" {
+      found = Some(d)
+    }
+  }
+  let diag = found.unwrap()
+  let resolved = @moonsfz.resolve_span(bundle, diag.span)
+  assert_eq(resolved.file, "shared/sub.sfzh")
+  assert_eq(resolved.line, 4)
+  assert_eq(resolved.column, diag.span.column)
+  assert_eq(
+    @moonsfz.format_bundle_diagnostic(bundle, diag),
+    "shared/sub.sfzh:4:1: error[E003]: Inverted key range: `lokey` (90) > `hikey` (40)",
+  )
+}
+
+///|
+test "bundle source map resolves missing nested include E011 to origin line" {
+  let files : Map[String, String] = {
+    "main.sfz": "#include \"shared/mid.sfzh\"\n",
+    "shared/mid.sfzh": "#include \"sub.sfzh\"\n",
+    "shared/sub.sfzh": (
+      #|<control>
+      #|octave_offset=0
+      #|<region>
+      #|#include "missing/leaf.sfzh"
+    ),
+  }
+  let bundle = @moonsfz.parse_sfz_bundle_with_includes("main.sfz", files)
+  let diags = bundle.document.diagnostics
+  assert_eq(diags.length(), 1)
+  assert_eq(diags[0].code, "E011")
+  let resolved = @moonsfz.resolve_span(bundle, diags[0].span)
+  assert_eq(resolved.file, "shared/sub.sfzh")
+  assert_eq(resolved.line, 4)
+  assert_eq(resolved.column, 1)
+  let formatted = @moonsfz.format_bundle_diagnostic(bundle, diags[0])
+  assert_true(formatted.has_prefix("shared/sub.sfzh:4:1: error[E011]: "))
+  assert_true(formatted.contains("shared/missing/leaf.sfzh"))
+}
+
+///|
+test "bundle source map resolves unclosed block comment and fallback spans" {
+  let files : Map[String, String] = {
+    "main.sfz": "#include \"sub.sfzh\"\n",
+    "sub.sfzh": (
+      #|<control>
+      #|<region>
+      #|/* never closed
+    ),
+  }
+  let bundle = @moonsfz.parse_sfz_bundle_with_includes("main.sfz", files)
+  let diags = bundle.document.diagnostics
+  assert_eq(diags.length(), 1)
+  assert_eq(diags[0].code, "E000")
+  let resolved = @moonsfz.resolve_span(bundle, diags[0].span)
+  assert_eq(resolved.file, "sub.sfzh")
+  assert_eq(resolved.line, 3)
+  let fallback = @moonsfz.resolve_span(bundle, { line: 999, column: 7, })
+  let expected : @moonsfz.ResolvedSpan = {
+    file: "main.sfz",
+    line: 999,
+    column: 7,
+  }
+  assert_eq(fallback, expected)
+}
+
+///|
+test "lossless cst preserves comments redefinitions and unexpanded macros" {
+  let src =
+    #|// leading note
+    #|/* multi
+    #|   line block */
+    #|#define $PEDAL 64 // pedal cc
+    #|#define $ART pp
+    #|#define $ROOT c4
+    #|<CONTROL> // control section
+    #|default_path=samples/
+    #|<region> LOCC$PEDAL=64 pitch_keycenter=$ROOT sample=violin_$ART_$ROOT.wav // first
+    #|#define $ROOT c5
+    #|<region> pitch_keycenter=$ROOT sample=violin_$ART_$ROOT.wav
+  let formatted = @moonsfz.format_sfz_lossless(src)
+  assert_true(formatted.contains("// leading note"))
+  assert_true(formatted.contains("/* multi\n   line block */"))
+  assert_true(formatted.contains("#define $PEDAL 64 // pedal cc"))
+  assert_true(formatted.contains("<control> // control section"))
+  assert_true(formatted.contains("#define $ROOT c4"))
+  assert_true(formatted.contains("#define $ROOT c5"))
+  assert_true(formatted.contains("locc$PEDAL=64"))
+  assert_true(formatted.contains("sample=violin_$ART_$ROOT.wav // first"))
+  assert_true(formatted.contains("$ART"))
+  assert_true(
+    @moonsfz.resolve_regions(@moonsfz.parse_sfz(src)) ==
+    @moonsfz.resolve_regions(@moonsfz.parse_sfz(formatted)),
+  )
+  assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
+}
+
+///|
+test "lossless cst quotes values with equals and less-than idempotently" {
+  let src =
+    #|<region>
+    #|label="a=b<c" sample="plain.wav"
+    #|note=a=b
+  let formatted = @moonsfz.format_sfz_lossless(src)
+  assert_true(formatted.contains("label=\"a=b<c\""))
+  assert_true(formatted.contains("sample=\"plain.wav\""))
+  assert_true(formatted.contains("note=\"a=b\""))
+  assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
+  assert_true(
+    @moonsfz.resolve_regions(@moonsfz.parse_sfz(src)) ==
+    @moonsfz.resolve_regions(@moonsfz.parse_sfz(formatted)),
+  )
+}
+
+///|
+test "lossless cst preserves macro include path and trailing comment" {
+  let src =
+    #|#define $SHARED ../shared
+    #|#include "$SHARED/sub.sfzh" // shared header
+    #|<region>
+    #|sample=a.wav
+  let cst = @moonsfz.parse_sfz_cst(src)
+  assert_eq(cst.diagnostics.length(), 0)
+  assert_true(
+    cst.nodes[1]
+    is @moonsfz.CstInclude(
+      raw_path="$SHARED/sub.sfzh",
+      trailing_comment=Some("// shared header"),
+    ),
+  )
+  let formatted = @moonsfz.format_sfz_lossless(src)
+  assert_true(
+    formatted.contains("#include \"$SHARED/sub.sfzh\" // shared header"),
+  )
+  assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
+  assert_eq(@moonsfz.parse_sfz(formatted).includes, ["$SHARED/sub.sfzh"])
+  assert_true(
+    @moonsfz.resolve_regions(@moonsfz.parse_sfz(src)) ==
+    @moonsfz.resolve_regions(@moonsfz.parse_sfz(formatted)),
+  )
+}
+
+///|
+test "lossless cst collapses blank lines and normalizes bom and crlf" {
+  let src = "\u{FEFF}\r\n// head\r\n\r\n\r\n<REGION>\r\n\r\n\r\nkey=60 // k\r\n\r\n\r\nsample=a.wav\r\n\r\n"
+  let formatted = @moonsfz.format_sfz_lossless(src)
+  let expected = "// head\n\n<region>\n\nkey=60 // k\n\nsample=a.wav\n"
+  assert_eq(formatted, expected)
+  assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
+  assert_true(!formatted.contains("\n\n\n"))
+  assert_true(!formatted.contains("\r"))
+}
+
+///|
+test "lossless cst keeps standalone block comments in source order" {
+  let src =
+    #|/* before */
+    #|<region>
+    #|/* middle */
+    #|key=60
+    #|/* after */
+    #|sample=a.wav
+  let formatted = @moonsfz.format_sfz_lossless(src)
+  assert_eq(
+    formatted, "/* before */\n<region>\n/* middle */\nkey=60\n/* after */\nsample=a.wav\n",
+  )
+  assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
+}
+
+///|
+test "lossless cst handles empty comment-only and inline block comments" {
+  assert_eq(@moonsfz.format_sfz_lossless(""), "")
+  assert_eq(@moonsfz.format_sfz_lossless("   \n\n"), "")
+  let comment_only = @moonsfz.format_sfz_lossless("// only\n")
+  assert_eq(comment_only, "// only\n")
+  assert_eq(@moonsfz.format_sfz_lossless(comment_only), comment_only)
+  let inline =
+    #|<region> /* inline */
+    #|key=60 /* after */ // trailing
+  let formatted = @moonsfz.format_sfz_lossless(inline)
+  assert_true(formatted.contains("<region>"))
+  assert_true(formatted.contains("/* inline */"))
+  assert_true(formatted.contains("/* after */"))
+  assert_true(formatted.contains("// trailing"))
+  assert_true(formatted.contains("key=60"))
+  assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
+}

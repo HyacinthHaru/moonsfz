@@ -48,6 +48,11 @@ fn trim_ascii(s : String) -> String {
 }
 
 ///|
+fn chars_to_string(chars : Array[Char]) -> String {
+  slice_string(chars, 0, chars.length())
+}
+
+///|
 fn strip_quotes(s : String) -> String {
   let chars = s.to_array()
   let n = chars.length()
@@ -150,6 +155,9 @@ fn strip_comments(
   let mut i = 0
   let mut line = 1
   let mut col = 1
+  if n > 0 && chars[0] == '\u{FEFF}' {
+    i = 1
+  }
   while i < n {
     let c = chars[i]
     if c == '/' && i + 1 < n && chars[i + 1] == '/' {
@@ -234,8 +242,11 @@ fn parse_directive_line(
       split = split + 1
     }
     let key = slice_string(rchars, 0, split)
-    let val = trim_ascii(slice_string(rchars, split, rn))
-    if key.length() == 0 || val.length() == 0 {
+    let raw_val = trim_ascii(slice_string(rchars, split, rn))
+    let val = chars_to_string(
+      expand_defines_in_line(raw_val.to_array(), defines),
+    )
+    if key.length() == 0 || raw_val.length() == 0 {
       diagnostics.push({
         code: "E004",
         severity: Error,
@@ -328,34 +339,55 @@ pub fn parse_sfz(source : String) -> SfzDocument {
               let op_col = i + 1
               let op_name = slice_string(line_chars, i, eq_idx).to_lower()
               let val_start = eq_idx + 1
-              let mut cursor = val_start
+              let mut raw_val = ""
               let mut val_end = n
-              while cursor < n {
-                if line_chars[cursor] == '<' {
-                  val_end = cursor
-                  break
+              if val_start < n && line_chars[val_start] == '"' {
+                let mut close = val_start + 1
+                while close < n && line_chars[close] != '"' {
+                  close = close + 1
                 }
-                if is_horizontal_space(line_chars[cursor]) {
-                  let mut next = cursor
-                  while next < n && is_horizontal_space(line_chars[next]) {
-                    next = next + 1
-                  }
-                  if next < n &&
-                    (
-                      line_chars[next] == '<' ||
-                      find_opcode_eq(line_chars, next, n) is Some(_)
-                    ) {
+                if close < n {
+                  raw_val = slice_string(line_chars, val_start + 1, close)
+                  val_end = close + 1
+                } else {
+                  raw_val = slice_string(line_chars, val_start, n)
+                  val_end = n
+                  diagnostics.push({
+                    code: "E007",
+                    severity: Error,
+                    message: "Unterminated quoted opcode value",
+                    span: { line: line_no, column: val_start + 1, },
+                  })
+                }
+              } else {
+                let mut cursor = val_start
+                while cursor < n {
+                  if line_chars[cursor] == '<' {
                     val_end = cursor
                     break
                   }
-                  cursor = next
-                } else {
-                  cursor = cursor + 1
+                  if is_horizontal_space(line_chars[cursor]) {
+                    let mut next = cursor
+                    while next < n && is_horizontal_space(line_chars[next]) {
+                      next = next + 1
+                    }
+                    if next < n &&
+                      (
+                        line_chars[next] == '<' ||
+                        find_opcode_eq(line_chars, next, n) is Some(_)
+                      ) {
+                      val_end = cursor
+                      break
+                    }
+                    cursor = next
+                  } else {
+                    cursor = cursor + 1
+                  }
                 }
+                raw_val = trim_ascii(
+                  slice_string(line_chars, val_start, val_end),
+                )
               }
-              let raw_val = trim_ascii(
-                slice_string(line_chars, val_start, val_end),
-              )
               let opcode : SfzOpcode = {
                 name: op_name,
                 raw_value: raw_val,
