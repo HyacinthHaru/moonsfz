@@ -13,3 +13,7 @@ keywords = [ "sfz", "audio", "music", "sampler", "parser", "linter" ]
 preferred_target = "wasm"
 
 description = "Pure-MoonBit SFZ v1/v2 sample instrument parser, semantic opcode validator, hierarchy resolver, and MIDI trigger engine"
+
+import {
+  "moonbitlang/x@0.5.10",
+}

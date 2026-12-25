@@ -2021,3 +2021,485 @@ test "lossless cst handles empty comment-only and inline block comments" {
   assert_true(formatted.contains("key=60"))
   assert_eq(@moonsfz.format_sfz_lossless(formatted), formatted)
 }
+
+///|
+test "validate_sfz reports W005 for control opcodes outside control section" {
+  let default_path_doc = @moonsfz.parse_sfz(
+    "<region> default_path=samples/ sample=a.wav",
+  )
+  let default_path_codes = @moonsfz.validate_sfz(default_path_doc).map(fn(d) {
+    d.code
+  })
+  assert_true(default_path_codes.contains("W005"))
+  let hint_doc = @moonsfz.parse_sfz("<region> sample=a.wav hint_ram_based=1")
+  let hint_codes = @moonsfz.validate_sfz(hint_doc).map(fn(d) { d.code })
+  assert_true(hint_codes.contains("W005"))
+  let set_cc_doc = @moonsfz.parse_sfz("<global> set_cc1=64 label_cc2=on")
+  let set_cc_codes = @moonsfz.validate_sfz(set_cc_doc).map(fn(d) { d.code })
+  assert_true(set_cc_codes.contains("W005"))
+}
+
+///|
+test "validate_sfz reports W005 for region opcodes inside control section" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<control>
+      #|sample=a.wav
+      #|lokey=60
+      #|ampeg_release=0.2
+      #|default_path=samples/
+    ),
+  )
+  let mut w005 = 0
+  for d in @moonsfz.validate_sfz(doc) {
+    if d.code == "W005" {
+      w005 = w005 + 1
+    }
+  }
+  assert_eq(w005, 3)
+}
+
+///|
+test "validate_sfz reports W005 for non-curve opcodes inside curve section" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<curve>
+      #|curve_index=1
+      #|v0=0
+      #|v127=127
+      #|volume=-3
+    ),
+  )
+  let mut w005 = 0
+  for d in @moonsfz.validate_sfz(doc) {
+    if d.code == "W005" {
+      w005 = w005 + 1
+    }
+  }
+  assert_eq(w005, 1)
+  let valid_curve = @moonsfz.parse_sfz("<curve> curve_index=1 v000=0 v127=127")
+  let mut valid_w005 = 0
+  for d in @moonsfz.validate_sfz(valid_curve) {
+    if d.code == "W005" {
+      valid_w005 = valid_w005 + 1
+    }
+  }
+  assert_eq(valid_w005, 0)
+}
+
+///|
+test "validate_sfz reports W006 for dead round-robin slot and empty random window" {
+  let rr_doc = @moonsfz.parse_sfz(
+    "<region> sample=rr.wav seq_position=4 seq_length=3",
+  )
+  let rr_codes = @moonsfz.validate_sfz(rr_doc).map(fn(d) { d.code })
+  assert_true(rr_codes.contains("W006"))
+  let rand_doc = @moonsfz.parse_sfz(
+    "<region> sample=rand.wav lorand=0.4 hirand=0.4",
+  )
+  let rand_codes = @moonsfz.validate_sfz(rand_doc).map(fn(d) { d.code })
+  assert_true(rand_codes.contains("W006"))
+  let valid_doc = @moonsfz.parse_sfz(
+    "<region> sample=ok.wav seq_position=2 seq_length=3 lorand=0.4 hirand=0.5",
+  )
+  let valid_codes = @moonsfz.validate_sfz(valid_doc).map(fn(d) { d.code })
+  assert_true(!valid_codes.contains("W006"))
+}
+
+///|
+test "validate_sfz reports W006 for incomplete -1 key bound" {
+  let doc = @moonsfz.parse_sfz("<region> sample=a.wav lokey=-1 hikey=60")
+  let mut w006 = 0
+  for d in @moonsfz.validate_sfz(doc) {
+    if d.code == "W006" {
+      w006 = w006 + 1
+    }
+  }
+  assert_eq(w006, 1)
+}
+
+///|
+test "validate_sfz reports W007 for duplicated overlapping region in same group" {
+  let src =
+    #|<group>
+    #|lokey=60 hikey=60
+    #|<region>
+    #|sample=dup.wav
+    #|<region>
+    #|sample=dup.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let mut w007 = 0
+  let mut span_line = 0
+  for d in @moonsfz.validate_sfz(doc) {
+    if d.code == "W007" {
+      w007 = w007 + 1
+      span_line = d.span.line
+    }
+  }
+  assert_eq(w007, 1)
+  assert_eq(span_line, 5)
+}
+
+///|
+test "validate_sfz does not report W007 for distinct layers" {
+  let src =
+    #|<group>
+    #|lokey=60 hikey=60
+    #|<region>
+    #|sample=layer.wav pan=-50
+    #|<region>
+    #|sample=layer.wav pan=50
+    #|<region>
+    #|sample=layer.wav seq_length=2 seq_position=1
+    #|<region>
+    #|sample=layer.wav seq_length=2 seq_position=2
+    #|<region>
+    #|sample=layer.wav xfin_lovel=1 xfin_hivel=60
+    #|<region>
+    #|sample=layer.wav xfin_lovel=61 xfin_hivel=127
+    #|<region>
+    #|sample=layer.wav lovel=1 hivel=60
+    #|<region>
+    #|sample=layer.wav lovel=61 hivel=127
+    #|<group>
+    #|<region>
+    #|sample=separate.wav
+    #|<group>
+    #|<region>
+    #|sample=separate.wav
+  let doc = @moonsfz.parse_sfz(src)
+  let mut w007 = 0
+  for d in @moonsfz.validate_sfz(doc) {
+    if d.code == "W007" {
+      w007 = w007 + 1
+    }
+  }
+  assert_eq(w007, 0)
+}
+
+///|
+fn test_bytes_from_ints(values : Array[Int32]) -> Bytes {
+  Bytes::makei(values.length(), fn(i) { values[i].to_byte() })
+}
+
+///|
+fn test_push_ascii(out : Array[Int32], text : String) -> Unit {
+  for c in text.to_array() {
+    out.push(c.to_int())
+  }
+}
+
+///|
+fn test_push_u16_le(out : Array[Int32], value : Int32) -> Unit {
+  out.push(value & 0xFF)
+  out.push((value >> 8) & 0xFF)
+}
+
+///|
+fn test_push_u32_le(out : Array[Int32], value : Int32) -> Unit {
+  out.push(value & 0xFF)
+  out.push((value >> 8) & 0xFF)
+  out.push((value >> 16) & 0xFF)
+  out.push((value >> 24) & 0xFF)
+}
+
+///|
+fn test_push_u64_be(out : Array[Int32], value : Int64) -> Unit {
+  for shift in [56, 48, 40, 32, 24, 16, 8, 0] {
+    out.push(((value >> shift) & 0xFFL).to_int())
+  }
+}
+
+///|
+fn test_wav_header(
+  sample_rate : Int32,
+  channels : Int32,
+  bits : Int32,
+  data_size : Int32,
+  include_junk : Bool,
+) -> Bytes {
+  let out : Array[Int32] = []
+  test_push_ascii(out, "RIFF")
+  test_push_u32_le(out, 0)
+  test_push_ascii(out, "WAVE")
+  if include_junk {
+    test_push_ascii(out, "JUNK")
+    test_push_u32_le(out, 3)
+    out.push(1)
+    out.push(2)
+    out.push(3)
+    out.push(0)
+  }
+  test_push_ascii(out, "fmt ")
+  test_push_u32_le(out, 16)
+  test_push_u16_le(out, 1)
+  test_push_u16_le(out, channels)
+  test_push_u32_le(out, sample_rate)
+  let block_align = channels * (bits / 8)
+  test_push_u32_le(out, sample_rate * block_align)
+  test_push_u16_le(out, block_align)
+  test_push_u16_le(out, bits)
+  test_push_ascii(out, "data")
+  test_push_u32_le(out, data_size)
+  test_bytes_from_ints(out)
+}
+
+///|
+fn test_flac_header(
+  sample_rate : Int32,
+  channels : Int32,
+  bits : Int32,
+  total_frames : Int64,
+) -> Bytes {
+  let out : Array[Int32] = []
+  test_push_ascii(out, "fLaC")
+  out.push(0x80)
+  out.push(0)
+  out.push(0)
+  out.push(34)
+  for i = 0; i < 10; i = i + 1 {
+    out.push(0)
+  }
+  let packed = (sample_rate.to_int64() << 44) |
+    ((channels - 1).to_int64() << 41) |
+    ((bits - 1).to_int64() << 36) |
+    total_frames
+  test_push_u64_be(out, packed)
+  for i = 0; i < 16; i = i + 1 {
+    out.push(0)
+  }
+  test_bytes_from_ints(out)
+}
+
+///|
+test "inspect_audio_header parses WAV with extension chunks and header-only data" {
+  let wav = test_wav_header(44100, 2, 16, 4000, true)
+  match @moonsfz.inspect_audio_header(wav) {
+    Ok(info) => {
+      assert_eq(info.format, @moonsfz.Wav)
+      assert_eq(info.sample_rate, 44100)
+      assert_eq(info.channels, 2)
+      assert_eq(info.bits_per_sample, 16)
+      assert_eq(info.total_frames, 1000L)
+    }
+    Err(msg) => fail(msg)
+  }
+}
+
+///|
+test "inspect_audio_header parses FLAC STREAMINFO with 36-bit frame count" {
+  let flac = test_flac_header(48000, 2, 24, 5000000000L)
+  match @moonsfz.inspect_audio_header(flac) {
+    Ok(info) => {
+      assert_eq(info.format, @moonsfz.Flac)
+      assert_eq(info.sample_rate, 48000)
+      assert_eq(info.channels, 2)
+      assert_eq(info.bits_per_sample, 24)
+      assert_eq(info.total_frames, 5000000000L)
+    }
+    Err(msg) => fail(msg)
+  }
+}
+
+///|
+test "inspect_audio_header returns Err for malformed or truncated streams" {
+  assert_true(@moonsfz.inspect_audio_header(b"not-an-audio-file") is Err(_))
+  assert_true(@moonsfz.inspect_audio_header(b"RIFF") is Err(_))
+  let truncated_flac = test_bytes_from_ints([
+    102, 76, 97, 67, 128, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0,
+  ])
+  assert_true(@moonsfz.inspect_audio_header(truncated_flac) is Err(_))
+}
+
+///|
+test "validate_sfz_assets reports E015 for missing sample files" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<control>
+      #|default_path=missing/
+      #|<region>
+      #|sample=ghost.wav
+    ),
+  )
+  let dirs : Map[String, Array[String]] = {
+    "": ["samples"],
+    "samples": ["kick.wav"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = Map([])
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  let mut e015 = 0
+  let mut span_line = 0
+  for d in diags {
+    if d.code == "E015" {
+      e015 = e015 + 1
+      assert_eq(d.severity, @moonsfz.Error)
+      span_line = d.span.line
+    }
+  }
+  assert_eq(e015, 1)
+  assert_eq(span_line, 4)
+}
+
+///|
+test "validate_sfz_assets reports W008 for case-sensitive path mismatches" {
+  let doc = @moonsfz.parse_sfz("<region> sample=Samples/Kick_01.WAV")
+  let dirs : Map[String, Array[String]] = {
+    "": ["samples"],
+    "samples": ["kick_01.wav"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = Map([])
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  assert_eq(diags.length(), 1)
+  assert_eq(diags[0].code, "W008")
+  assert_eq(diags[0].severity, @moonsfz.Warning)
+  assert_true(diags[0].message.contains("referenced `Samples/Kick_01.WAV`"))
+  assert_true(diags[0].message.contains("actual `samples/kick_01.wav`"))
+}
+
+///|
+test "validate_sfz_assets reports E016 for out-of-bounds WAV and FLAC frame positions" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<control>
+      #|default_path=samples/
+      #|<region>
+      #|sample=wav.wav loop_end=100
+      #|<region>
+      #|sample=flac.flac offset=1200 loop_start=-1
+    ),
+  )
+  let dirs : Map[String, Array[String]] = {
+    "": ["samples"],
+    "samples": ["wav.wav", "flac.flac"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = {
+    "samples/wav.wav": {
+      format: @moonsfz.Wav,
+      sample_rate: 44100,
+      channels: 2,
+      bits_per_sample: 16,
+      total_frames: 100L,
+    },
+    "samples/flac.flac": {
+      format: @moonsfz.Flac,
+      sample_rate: 48000,
+      channels: 2,
+      bits_per_sample: 24,
+      total_frames: 1000L,
+    },
+  }
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  let mut e016 = 0
+  let mut wav_line = 0
+  let mut flac_line = 0
+  for d in diags {
+    if d.code == "E016" {
+      e016 = e016 + 1
+      assert_eq(d.severity, @moonsfz.Error)
+      if d.span.line == 4 {
+        wav_line = wav_line + 1
+        assert_true(d.message.contains("0..99"))
+      } else if d.span.line == 6 {
+        flac_line = flac_line + 1
+        assert_true(d.message.contains("0..999"))
+      }
+    }
+  }
+  assert_eq(e016, 2)
+  assert_eq(wav_line, 1)
+  assert_eq(flac_line, 1)
+}
+
+///|
+test "validate_sfz_assets skips built-in generator samples" {
+  let doc = @moonsfz.parse_sfz(
+    "<region> sample=*sine lokey=60 hikey=60\n<region> sample=*silence",
+  )
+  let dirs : Map[String, Array[String]] = Map([])
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = Map([])
+  assert_eq(@moonsfz.validate_sfz_assets(doc, dirs, headers).length(), 0)
+}
+
+///|
+test "validate_sfz_assets uses region section span for inherited samples" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<group>
+      #|sample=shared.wav
+      #|<region>
+      #|lokey=60
+    ),
+  )
+  let dirs : Map[String, Array[String]] = { "": [] }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = Map([])
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  assert_eq(diags.length(), 1)
+  assert_eq(diags[0].code, "E015")
+  assert_eq(diags[0].span.line, 3)
+}
+
+///|
+test "validate_sfz_assets resolves parent directory default_path samples" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<control>
+      #|default_path=../Samples/
+      #|<region>
+      #|sample=Kick.WAV loop_end=100
+    ),
+  )
+  let dirs : Map[String, Array[String]] = {
+    "..": ["samples"],
+    "../samples": ["kick.wav"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = {
+    "../samples/kick.wav": {
+      format: @moonsfz.Wav,
+      sample_rate: 44100,
+      channels: 2,
+      bits_per_sample: 16,
+      total_frames: 100L,
+    },
+  }
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  let codes = diags.map(fn(d) { d.code })
+  assert_true(codes.contains("W008"))
+  assert_true(codes.contains("E016"))
+  assert_true(!codes.contains("E015"))
+  for d in diags {
+    if d.code == "W008" {
+      assert_true(d.message.contains("actual `../samples/kick.wav`"))
+    }
+  }
+}
+
+///|
+test "validate_sfz_assets folds internal parent segments in sample paths" {
+  let doc = @moonsfz.parse_sfz(
+    "<region> sample=sub/../Samples/Kick.WAV loop_end=100",
+  )
+  let dirs : Map[String, Array[String]] = {
+    "": ["sub", "samples"],
+    "sub": [],
+    "samples": ["kick.wav"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = {
+    "samples/kick.wav": {
+      format: @moonsfz.Wav,
+      sample_rate: 44100,
+      channels: 2,
+      bits_per_sample: 16,
+      total_frames: 100L,
+    },
+  }
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  let codes = diags.map(fn(d) { d.code })
+  assert_true(codes.contains("W008"))
+  assert_true(codes.contains("E016"))
+  assert_true(!codes.contains("E015"))
+  for d in diags {
+    if d.code == "W008" {
+      assert_true(d.message.contains("actual `samples/kick.wav`"))
+    }
+  }
+}

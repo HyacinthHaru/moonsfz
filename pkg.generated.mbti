@@ -28,6 +28,8 @@ pub fn format_sfz_lossless(String) -> String
 
 pub fn header_spec_version(SfzHeaderKind) -> SfzSpecVersion?
 
+pub fn inspect_audio_header(Bytes) -> Result[AudioSampleInfo, String]
+
 pub fn lookup_opcode_spec(String) -> OpcodeSpec?
 
 pub fn match_regions(SfzDocument, TriggerEvent) -> Array[MatchedRegion]
@@ -54,11 +56,28 @@ pub fn resolved_regions_to_json(Array[ResolvedRegion]) -> String
 
 pub fn validate_sfz(SfzDocument) -> Array[SfzDiagnostic]
 
+pub fn validate_sfz_assets(SfzDocument, Map[String, Array[String]], Map[String, AudioSampleInfo]) -> Array[SfzDiagnostic]
+
 pub fn validate_sfz_with_options(SfzDocument, LintOptions) -> Array[SfzDiagnostic]
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AudioContainerFormat {
+  Wav
+  Flac
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AudioSampleInfo {
+  format : AudioContainerFormat
+  sample_rate : Int32
+  channels : Int32
+  bits_per_sample : Int32
+  total_frames : Int64
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct ControlState {
   default_path : String

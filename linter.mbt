@@ -376,6 +376,486 @@ fn check_float_pair(
 }
 
 ///|
+priv struct EffectiveRegion {
+  span : SourceSpan
+  opcodes : Map[String, String]
+  scope_id : Int32
+  default_path : String
+  local_spans : Map[String, SourceSpan]
+}
+
+///|
+fn collect_effective_regions(doc : SfzDocument) -> Array[EffectiveRegion] {
+  let regions : Array[EffectiveRegion] = []
+  let global_ops : Map[String, String] = Map([])
+  let master_ops : Map[String, String] = Map([])
+  let group_ops : Map[String, String] = Map([])
+  let mut default_path = ""
+  let mut scope_id = 0
+  for section in doc.sections {
+    match section.kind {
+      Control =>
+        for op in section.opcodes {
+          if op.name == "default_path" {
+            default_path = op.raw_value
+          }
+        }
+      Global => {
+        scope_id = scope_id + 1
+        global_ops.clear()
+        master_ops.clear()
+        group_ops.clear()
+        apply_region_state(section.opcodes, global_ops)
+      }
+      Master => {
+        scope_id = scope_id + 1
+        master_ops.clear()
+        group_ops.clear()
+        apply_region_state(section.opcodes, master_ops)
+      }
+      Group => {
+        scope_id = scope_id + 1
+        group_ops.clear()
+        apply_region_state(section.opcodes, group_ops)
+      }
+      Region => {
+        let eff : Map[String, String] = Map([])
+        for k, v in global_ops {
+          eff[k] = v
+        }
+        for k, v in master_ops {
+          eff[k] = v
+        }
+        for k, v in group_ops {
+          eff[k] = v
+        }
+        apply_region_state(section.opcodes, eff)
+        let local_spans : Map[String, SourceSpan] = Map([])
+        for op in section.opcodes {
+          if !local_spans.contains(op.name) {
+            local_spans[op.name] = op.span
+          }
+        }
+        regions.push({
+          span: section.span,
+          opcodes: eff,
+          scope_id,
+          default_path,
+          local_spans,
+        })
+      }
+      _ => ()
+    }
+  }
+  regions
+}
+
+///|
+fn is_prefixed_number(name : String, prefix : String) -> Bool {
+  if !name.has_prefix(prefix) {
+    return false
+  }
+  let chars = name.to_array()
+  let start = prefix.length()
+  if start >= chars.length() {
+    return false
+  }
+  for i = start; i < chars.length(); i = i + 1 {
+    let c = chars[i]
+    if c < '0' || c > '9' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn is_control_only_opcode(name : String, normalized : NormalizedOpcode) -> Bool {
+  if name == "default_path" || name == "octave_offset" || name == "note_offset" {
+    return true
+  }
+  match parse_set_cc_opcode(name) {
+    Some(_) => return true
+    None => ()
+  }
+  if is_prefixed_number(name, "set_realcc") ||
+    is_prefixed_number(name, "label_cc") ||
+    is_prefixed_number(name, "label_key") {
+    return true
+  }
+  normalized.pattern == "hint_*"
+}
+
+///|
+fn is_curve_point_opcode(
+  _op : SfzOpcode,
+  normalized : NormalizedOpcode,
+) -> Bool {
+  if normalized.pattern != "vN" || normalized.numbers.length() != 1 {
+    return false
+  }
+  let (_, value) = normalized.numbers[0]
+  value >= 0 && value <= 127
+}
+
+///|
+fn is_region_voice_opcode(name : String) -> Bool {
+  if name.has_prefix("ampeg_") {
+    return true
+  }
+  match name {
+    "sample"
+    | "key"
+    | "lokey"
+    | "hikey"
+    | "lovel"
+    | "hivel"
+    | "volume"
+    | "pan"
+    | "transpose"
+    | "tune"
+    | "loop_mode"
+    | "trigger"
+    | "cutoff"
+    | "resonance"
+    | "group"
+    | "off_by" => true
+    _ => false
+  }
+}
+
+///|
+fn check_opcode_header_scope(
+  section : SfzSection,
+  op : SfzOpcode,
+  normalized : NormalizedOpcode,
+  out : Array[SfzDiagnostic],
+) -> Unit {
+  match section.kind {
+    Curve =>
+      if op.name != "curve_index" && !is_curve_point_opcode(op, normalized) {
+        out.push({
+          code: "W005",
+          severity: Warning,
+          message: "Opcode `\{op.name}` is not allowed inside `<\{section.raw_header}>` section",
+          span: op.span,
+        })
+      }
+    Control =>
+      if !is_control_only_opcode(op.name, normalized) &&
+        op.name != "define" &&
+        is_region_voice_opcode(op.name) {
+        out.push({
+          code: "W005",
+          severity: Warning,
+          message: "Region/voice opcode `\{op.name}` is not allowed inside `<\{section.raw_header}>` section",
+          span: op.span,
+        })
+      }
+    _ =>
+      if is_control_only_opcode(op.name, normalized) {
+        out.push({
+          code: "W005",
+          severity: Warning,
+          message: "Control-only opcode `\{op.name}` is not allowed inside `<\{section.raw_header}>` section",
+          span: op.span,
+        })
+      }
+  }
+}
+
+///|
+fn is_integer_literal(raw : String?) -> Bool {
+  match raw {
+    Some(s) => parse_uint(s) is Some(_)
+    None => true
+  }
+}
+
+///|
+fn effective_int_or(
+  eff : Map[String, String],
+  name : String,
+  default : Int32,
+) -> Int32 {
+  match eff.get(name) {
+    Some(raw) =>
+      match parse_uint(raw) {
+        Some(v) => v
+        None => default
+      }
+    None => default
+  }
+}
+
+///|
+fn effective_float_or(
+  eff : Map[String, String],
+  name : String,
+  default : Double,
+) -> Double {
+  match eff.get(name) {
+    Some(raw) =>
+      match parse_float(raw) {
+        Some(v) => v
+        None => default
+      }
+    None => default
+  }
+}
+
+///|
+fn effective_lower_or(
+  eff : Map[String, String],
+  name : String,
+  default : String,
+) -> String {
+  match eff.get(name) {
+    Some(raw) => trim_ascii(raw).to_lower()
+    None => default
+  }
+}
+
+///|
+fn effective_midi_key(
+  eff : Map[String, String],
+  name : String,
+  default : Int32,
+) -> Int32 {
+  match eff.get(name) {
+    Some(raw) =>
+      if raw == "-1" {
+        -1
+      } else {
+        match parse_midi_note(raw) {
+          Some(v) => v
+          None => default
+        }
+      }
+    None => default
+  }
+}
+
+///|
+fn effective_key_range(eff : Map[String, String]) -> (Int32, Int32) {
+  let mut lokey = 0
+  let mut hikey = 127
+  match eff.get("key") {
+    Some(raw) =>
+      match parse_midi_note(raw) {
+        Some(k) => {
+          lokey = k
+          hikey = k
+        }
+        None => ()
+      }
+    None => ()
+  }
+  match eff.get("lokey") {
+    Some(raw) =>
+      if raw == "-1" {
+        lokey = -1
+      } else {
+        match parse_midi_note(raw) {
+          Some(v) => lokey = v
+          None => ()
+        }
+      }
+    None => ()
+  }
+  match eff.get("hikey") {
+    Some(raw) =>
+      if raw == "-1" {
+        hikey = -1
+      } else {
+        match parse_midi_note(raw) {
+          Some(v) => hikey = v
+          None => ()
+        }
+      }
+    None => ()
+  }
+  (lokey, hikey)
+}
+
+///|
+fn effective_vel_range(eff : Map[String, String]) -> (Int32, Int32) {
+  let lovel = effective_int_or(eff, "lovel", 0)
+  let hivel = effective_int_or(eff, "hivel", 127)
+  (lovel, hivel)
+}
+
+///|
+fn check_dead_region_diagnostics(
+  regions : Array[EffectiveRegion],
+  out : Array[SfzDiagnostic],
+) -> Unit {
+  for region in regions {
+    let eff = region.opcodes
+    match (eff.get("seq_position"), eff.get("seq_length")) {
+      (Some(pos_raw), Some(len_raw)) =>
+        match (parse_uint(pos_raw), parse_uint(len_raw)) {
+          (Some(pos), Some(len)) =>
+            if pos > 0 && len > 0 && pos > len {
+              out.push({
+                code: "W006",
+                severity: Warning,
+                message: "Dead region: `seq_position` (\{pos}) exceeds `seq_length` (\{len}); this round-robin slot can never match",
+                span: region.span,
+              })
+            }
+          _ => ()
+        }
+      _ => ()
+    }
+    let lorand = effective_float_or(eff, "lorand", 0.0)
+    let hirand = effective_float_or(eff, "hirand", 1.0)
+    if lorand == hirand && lorand < 1.0 {
+      out.push({
+        code: "W006",
+        severity: Warning,
+        message: "Dead region: empty random window `[\{lorand}, \{hirand})` can never match",
+        span: region.span,
+      })
+    }
+    let lokey = effective_midi_key(eff, "lokey", 0)
+    let hikey = effective_midi_key(eff, "hikey", 127)
+    let lokey_numeric = is_integer_literal(eff.get("lokey"))
+    let hikey_numeric = is_integer_literal(eff.get("hikey"))
+    if (lokey == -1 && hikey >= 0 && hikey_numeric) ||
+      (hikey == -1 && lokey >= 0 && lokey_numeric) {
+      out.push({
+        code: "W006",
+        severity: Warning,
+        message: "Dead region: incomplete `-1` key range configuration disables the region",
+        span: region.span,
+      })
+    }
+  }
+}
+
+///|
+fn w007_signature(eff : Map[String, String]) -> String {
+  let trigger = effective_lower_or(eff, "trigger", "attack")
+  let seq_length = effective_int_or(eff, "seq_length", 1)
+  let seq_position = effective_int_or(eff, "seq_position", 1)
+  let lorand = effective_float_or(eff, "lorand", 0.0)
+  let hirand = effective_float_or(eff, "hirand", 1.0)
+  let sw_last = effective_lower_or(eff, "sw_last", "")
+  let sw_down = effective_lower_or(eff, "sw_down", "")
+  let sw_up = effective_lower_or(eff, "sw_up", "")
+  let group = effective_int_or(eff, "group", 0)
+  let off_by = effective_int_or(eff, "off_by", 0)
+  let pan = effective_float_or(eff, "pan", 0.0)
+  let transpose = effective_int_or(eff, "transpose", 0)
+  let tune = effective_int_or(eff, "tune", 0)
+  let offset = effective_int_or(eff, "offset", 0)
+  let sb = StringBuilder()
+  sb.write_string(
+    "trigger=\{trigger}|seq_length=\{seq_length}|seq_position=\{seq_position}|lorand=\{lorand}|hirand=\{hirand}|sw_last=\{sw_last}|sw_down=\{sw_down}|sw_up=\{sw_up}|group=\{group}|off_by=\{off_by}|pan=\{pan}|transpose=\{transpose}|tune=\{tune}|offset=\{offset}",
+  )
+  match eff.get("lochan") {
+    Some(v) => sb.write_string("|lochan=\{trim_ascii(v).to_lower()}")
+    None => ()
+  }
+  match eff.get("hichan") {
+    Some(v) => sb.write_string("|hichan=\{trim_ascii(v).to_lower()}")
+    None => ()
+  }
+  for cc = 0; cc <= 127; cc = cc + 1 {
+    match eff.get("locc\{cc}") {
+      Some(v) => sb.write_string("|locc\{cc}=\{v}")
+      None => ()
+    }
+    match eff.get("hicc\{cc}") {
+      Some(v) => sb.write_string("|hicc\{cc}=\{v}")
+      None => ()
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn has_crossfade_opcodes(eff : Map[String, String]) -> Bool {
+  for name, _ in eff {
+    if name.has_prefix("xfin_") || name.has_prefix("xfout_") {
+      return true
+    }
+  }
+  false
+}
+
+///|
+priv struct RegionFingerprint {
+  scope_id : Int32
+  sample : String
+  lokey : Int32
+  hikey : Int32
+  lovel : Int32
+  hivel : Int32
+  signature : String
+  span : SourceSpan
+}
+
+///|
+fn check_duplicate_regions(
+  regions : Array[EffectiveRegion],
+  out : Array[SfzDiagnostic],
+) -> Unit {
+  let seen : Array[RegionFingerprint] = []
+  for region in regions {
+    let eff = region.opcodes
+    let raw_sample = match eff.get("sample") {
+      Some(v) => v
+      None => ""
+    }
+    if raw_sample.length() == 0 {
+      continue
+    }
+    let sample = normalize_sample_path(region.default_path, raw_sample)
+    if sample.length() == 0 || has_crossfade_opcodes(eff) {
+      continue
+    }
+    let (lokey, hikey) = effective_key_range(eff)
+    let (lovel, hivel) = effective_vel_range(eff)
+    let signature = w007_signature(eff)
+    let mut duplicate_of : RegionFingerprint? = None
+    for prev in seen {
+      if prev.scope_id == region.scope_id &&
+        prev.sample == sample &&
+        prev.signature == signature &&
+        lokey <= prev.hikey &&
+        prev.lokey <= hikey &&
+        lovel <= prev.hivel &&
+        prev.lovel <= hivel {
+        duplicate_of = Some(prev)
+        break
+      }
+    }
+    match duplicate_of {
+      Some(prev) =>
+        out.push({
+          code: "W007",
+          severity: Warning,
+          message: "Duplicate overlapping region for sample `\{sample}` (matches region at line \{prev.span.line}); possible copy-paste causing phase cancellation",
+          span: region.span,
+        })
+      None => ()
+    }
+    seen.push({
+      scope_id: region.scope_id,
+      sample,
+      lokey,
+      hikey,
+      lovel,
+      hivel,
+      signature,
+      span: region.span,
+    })
+  }
+}
+
+///|
 /// Run full SFZ v1/v2 spec validation with lint options.
 pub fn validate_sfz_with_options(
   doc : SfzDocument,
@@ -459,6 +939,7 @@ pub fn validate_sfz_with_options(
         has_sample = true
       }
       let normalized = normalize_opcode_name(op.name)
+      check_opcode_header_scope(section, op, normalized, out)
       match lookup_opcode_spec(op.name) {
         Some(spec) => {
           match options.max_version {
@@ -732,5 +1213,8 @@ pub fn validate_sfz_with_options(
       })
     }
   }
+  let effective_regions = collect_effective_regions(doc)
+  check_dead_region_diagnostics(effective_regions, out)
+  check_duplicate_regions(effective_regions, out)
   out
 }

@@ -255,3 +255,22 @@ pub(all) struct EngineStepResult {
   choked_groups : Array[Int32]
   choked_off_modes : Array[(Int32, String)]
 }
+
+///|
+/// Supported sample container formats recognized from file headers.
+#derive(Eq, Debug)
+pub(all) enum AudioContainerFormat {
+  Wav
+  Flac
+}
+
+///|
+/// Header-derived metadata for a sample audio file.
+#derive(Eq, Debug)
+pub(all) struct AudioSampleInfo {
+  format : AudioContainerFormat
+  sample_rate : Int32
+  channels : Int32
+  bits_per_sample : Int32
+  total_frames : Int64
+}

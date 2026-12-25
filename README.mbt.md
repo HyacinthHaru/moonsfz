@@ -16,6 +16,7 @@ Pure-MoonBit **SFZ v1 / v2 sample instrument format** parser, semantic opcode li
 - **SFZ 语法解析（Lexer & Parser）**：支持行注释 `//`、块注释 `/* ... */`（保留行列号 `SourceSpan`）、`#define` / `#include` 预处理指令收集、标准与扩展 `<header>` 解析，以及含空格采样路径（如 `sample=grand soft C4.wav`）的无引号多 Opcode 同行切分。
 - **音高与范围语义校验（Semantic Linter）**：支持 MIDI 整数（`0..127`）与国际音高记号（IPN，如 `c4`、`C#4`、`bb2`、`c-1`）双向解析；检测孤立 Opcode、同节重复声明、越界音高/力度、反转区间（`lokey > hikey` / `lovel > hivel`）及缺失采样声明。
 - **层级继承与触发匹配（Cascade & Trigger Engine）**：按 `<control>` (`default_path`) 与 `<global>` → `<master>` → `<group>` → `<region>` 作用域规则合并有效参数，给定 MIDI Note-On（音高 + 力度）即可计算命中的采样 Region。
+- **无损格式化与采样资源预检（Lossless CST & Asset Preflight）**：基于 CST 保留注释、指令顺序与未展开宏引用的 `format_sfz_lossless`；结合磁盘目录项与 WAV / FLAC 头部元数据检查采样文件缺失（`E015`）、路径大小写不一致（`W008`）以及 `offset` / `end` / `loop_start` / `loop_end` 帧索引越界（`E016`）。
 
 ## 快速上手 / Quick Start
 
@@ -80,14 +81,70 @@ test {
 }
 ```
 
+```mbt check
+///|
+test {
+  let source =
+    #|// keep comment
+    #|#define $ROOT samples
+    #|<region> sample=$ROOT/kick.wav loop_end=500 // trailing
+  let formatted = @moonsfz.format_sfz_lossless(source)
+  assert_true(formatted.contains("// keep comment"))
+  assert_true(formatted.contains("#define $ROOT samples"))
+  assert_true(formatted.contains("sample=$ROOT/kick.wav"))
+  assert_true(formatted.contains("// trailing"))
+
+  // 44-byte WAV header: mono 8-bit, block_align=1, data_size=100 -> 100 frames.
+  let wav_bytes : Array[Int32] = [
+    0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66,
+    0x6d, 0x74, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x40,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x08, 0x00, 0x64, 0x61, 0x74,
+    0x61, 0x64, 0x00, 0x00, 0x00,
+  ]
+  let wav = Bytes::makei(wav_bytes.length(), fn(i) { wav_bytes[i].to_byte() })
+  let doc = @moonsfz.parse_sfz("<region> sample=Samples/Kick.WAV loop_end=500")
+  let dirs : Map[String, Array[String]] = {
+    "": ["samples"],
+    "samples": ["kick.wav"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = Map([])
+  match @moonsfz.inspect_audio_header(wav) {
+    Ok(info) => headers["samples/kick.wav"] = info
+    Err(msg) => fail(msg)
+  }
+  let codes = @moonsfz.validate_sfz_assets(doc, dirs, headers).map(fn(d) {
+    d.code
+  })
+  assert_true(codes.contains("W008"))
+  assert_true(codes.contains("E016"))
+}
+```
+
 ## 运行与测试 / Build & Verify
 
 ```bash
 moon check --deny-warn     # 严格静态类型与零警告检查
 moon test --target all     # 在 wasm / wasm-gc / js / native 四后端运行测试套件
-moon run cmd/main          # 运行多文件 #include、规范检查、触发状态机与 JSON 导出综合示例
+moon run cmd/main          # 无参数运行内置演示，退出码 0，可直接用于 CI
 moon fmt                   # 代码格式化
 ```
+
+### 命令行工具 / CLI
+
+```bash
+moon run cmd/main -- --help
+moon run cmd/main -- lint path/to/instrument.sfz --spec v2
+moon run cmd/main -- lint path/to/instrument_dir --json
+moon run cmd/main -- lint path/to/instrument.sfz --no-assets
+moon run cmd/main -- format path/to/instrument.sfz
+moon run cmd/main -- format path/to/instrument.sfz --write
+moon run cmd/main -- inspect path/to/instrument.sfz
+```
+
+- `lint <file.sfz|dir>`：传入目录时递归查找以 `.sfz` 结尾的入口文件（`.sfzh` 不作为顶层入口），并从磁盘加载 `#include` 依赖展开后检查。默认同时检查采样资源：缺失文件输出 `E015`，大小写不一致输出 `W008`，WAV / FLAC 头部帧数越界输出 `E016`；加 `--no-assets` 可跳过磁盘采样检查。`--spec v1|v2` 限制目标规范版本，`--allow-vendor` 允许私有扩展，`--json` 输出确定性 JSON 数组；存在 `Error` 诊断时退出码为 1。
+- `format <file.sfz>`：调用 `format_sfz_lossless` 输出格式化结果，保留注释、指令顺序与未展开宏；加 `--write`（或 `-w`）写回原文件。
+- `inspect <file.sfz>`：展开 `#include` 后输出 `resolve_regions` 的 JSON 结果。
+- 核心库 `HyacinthHaru/moonsfz` 保持纯内存接口，不依赖 `moonbitlang/x/fs`；磁盘读写只发生在 `cmd/main`。
 
 ## 兼容范围与边界 / Specification Scope
 
@@ -95,7 +152,7 @@ moon fmt                   # 代码格式化
 
 - **语法、预处理与区块结构**：支持 `SFZ v1`（`<region>`、`<group>`）与 `SFZ v2`（`<control>`、`<global>`、`<curve>`、`<effect>`）全部标准区块头（兼容 `<master>` 层级）、`//` 与 `/* ... */` 注释、`#define` 顺序宏覆盖、`#include`（`.sfz` / `.sfzh`）内存文件表递归展开与循环引用检查、无引号含空格路径切分及反斜杠归一化。
 - **静态规范检查**：覆盖 `syntax.yml` 中 `SFZ v1`（192 条）与 `SFZ v2`（205 条）全部 397 条标准 Opcode 规则（含 `loccN`/`hiccN`、`eqN_*`、`*_onccN`、`*_curveccN` 等带编号指令的归一化匹配），检查参数类型、物理取值范围、枚举值、区间上下界反转及 `<curve>` 曲线编号引用；支持指定 `v1` 或 `v2` 目标版本，对超版本指令或 ARIA / Cakewalk 私有扩展输出诊断。
-- **作用域合并与触发状态机**：按 `<control>`（`default_path`、`octave_offset`、`note_offset`、`set_ccN`）及 `<global>` → `<master>` → `<group>` → `<region>` 规则合并属性并处理同级重置；针对输入 MIDI 事件与随机数维护状态机，完整处理键值偏移、力度、`trigger` 五种触发模式（含 `first` / `legato` 在押音符计数）、`sw_*` Keyswitch 切换键状态、CC / 弯音 / 触后门限、`seq_length` / `seq_position` 轮询步进、`lorand`..`hirand` 随机门限，以及 `group` / `off_by` / `off_mode` 互斥组关断输出，并提供 `format_sfz` 与 JSON 导入导出。不涉及音频文件解码及包络/滤波/LFO 的 PCM 波形合成。
+- **作用域合并与触发状态机**：按 `<control>`（`default_path`、`octave_offset`、`note_offset`、`set_ccN`）及 `<global>` → `<master>` → `<group>` → `<region>` 规则合并属性并处理同级重置；针对输入 MIDI 事件与随机数维护状态机，完整处理键值偏移、力度、`trigger` 五种触发模式（含 `first` / `legato` 在押音符计数）、`sw_*` Keyswitch 切换键状态、CC / 弯音 / 触后门限、`seq_length` / `seq_position` 轮询步进、`lorand`..`hirand` 随机门限，以及 `group` / `off_by` / `off_mode` 互斥组关断输出，并提供 `format_sfz` 与 JSON 导入导出。采样资源预检只读取 WAV / FLAC 头部元数据（声道、采样率、位深、总帧数）用于路径大小写与帧索引越界检查，不做 PCM 波形解码及包络/滤波/LFO 音频合成。
 
 ## 开发路线图 / Roadmap
 
