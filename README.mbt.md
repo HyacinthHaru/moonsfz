@@ -189,7 +189,7 @@ moon run cmd/main -- inspect examples/piano/piano.sfz
 - [x] **Milestone 3 — `syntax.yml` 全量 SFZ v1/v2 Opcode 规则表与版本检查 (`v0.3.0`)**
   - 收录 `syntax.yml` 全部 397 条 `SFZ v1` / `SFZ v2` 标准 Opcode 规则与带编号指令归一化匹配，补齐 `<curve>` 引用检查
   - 支持 `v1` / `v2` 目标版本检查、私有扩展标记与未知指令拼写提示
-- [x] **Milestone 4 — 有状态触发/互斥引擎与 JSON 导入导出 (`v1.0.0`)**
+- [x] **Milestone 4 — 有状态触发/互斥引擎与 JSON 导入导出 (`v0.4.0`)**
   - 实现 `first` / `legato` 连奏计数、`sw_*` Keyswitch 状态、CC / 弯音 / 触后门限、`seq_length` / `seq_position` 轮询、`lorand` / `hirand` 随机门限与 `group` / `off_by` / `off_mode` 互斥组关断状态机
   - 支持 JSON 导入导出与规范对照测试集
 
