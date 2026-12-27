@@ -1,0 +1,21 @@
+// Minimal multi-file SFZ example: soft and forte piano regions.
+// Run from the repository root:
+//   moon run cmd/main -- lint examples/piano/piano.sfz
+//   moon run cmd/main -- format examples/piano/piano.sfz
+//   moon run cmd/main -- inspect examples/piano/piano.sfz
+
+#define $VEL_SPLIT 64
+
+<control>
+default_path=samples/
+
+#include "shared/envelope.sfzh"
+
+<group>
+lokey=c3 hikey=c5 pitch_keycenter=c4
+
+<region>
+lovel=1 hivel=$VEL_SPLIT sample=piano_soft.wav offset=0 end=15
+
+<region>
+lovel=65 hivel=127 sample=piano_forte.wav offset=0 end=15

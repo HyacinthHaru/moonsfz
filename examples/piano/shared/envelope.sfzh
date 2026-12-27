@@ -1,0 +1,5 @@
+// Shared envelope settings for the piano example.
+<global>
+ampeg_attack=0.005
+ampeg_release=0.45
+loop_mode=no_loop

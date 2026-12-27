@@ -1,5 +1,7 @@
 # moonsfz
 
+[mooncakes.io](https://mooncakes.io/docs/HyacinthHaru/moonsfz)
+
 纯 MoonBit 实现的 **SFZ v1 / v2 采样音源格式（`.sfz`）** 解析、Opcode 语义校验、层级继承求解与 MIDI 触发匹配库。零外部 C FFI 依赖，原生支持 `wasm`、`wasm-gc`、`js` 与 `native` 全目标后端。
 
 Pure-MoonBit **SFZ v1 / v2 sample instrument format** parser, semantic opcode linter, hierarchy cascade resolver, and MIDI trigger matching engine. Zero C FFI dependencies across `wasm`, `wasm-gc`, `js`, and `native`.
@@ -17,6 +19,28 @@ Pure-MoonBit **SFZ v1 / v2 sample instrument format** parser, semantic opcode li
 - **音高与范围语义校验（Semantic Linter）**：支持 MIDI 整数（`0..127`）与国际音高记号（IPN，如 `c4`、`C#4`、`bb2`、`c-1`）双向解析；检测孤立 Opcode、同节重复声明、越界音高/力度、反转区间（`lokey > hikey` / `lovel > hivel`）及缺失采样声明。
 - **层级继承与触发匹配（Cascade & Trigger Engine）**：按 `<control>` (`default_path`) 与 `<global>` → `<master>` → `<group>` → `<region>` 作用域规则合并有效参数，给定 MIDI Note-On（音高 + 力度）即可计算命中的采样 Region。
 - **无损格式化与采样资源预检（Lossless CST & Asset Preflight）**：基于 CST 保留注释、指令顺序与未展开宏引用的 `format_sfz_lossless`；结合磁盘目录项与 WAV / FLAC 头部元数据检查采样文件缺失（`E015`）、路径大小写不一致（`W008`）以及 `offset` / `end` / `loop_start` / `loop_end` 帧索引越界（`E016`）。
+
+## 安装 / Installation
+
+作为 MoonBit 库安装：
+
+```bash
+moon add HyacinthHaru/moonsfz
+```
+
+在 `moon.pkg` 中引入：
+
+```text
+import {
+  "HyacinthHaru/moonsfz" @sfz
+}
+```
+
+从源码构建命令行工具：
+
+```bash
+git clone https://github.com/HyacinthHaru/moonsfz.git && cd moonsfz && moon build --target native --release cmd/main
+```
 
 ## 快速上手 / Quick Start
 
@@ -133,12 +157,12 @@ moon fmt                   # 代码格式化
 
 ```bash
 moon run cmd/main -- --help
-moon run cmd/main -- lint path/to/instrument.sfz --spec v2
-moon run cmd/main -- lint path/to/instrument_dir --json
-moon run cmd/main -- lint path/to/instrument.sfz --no-assets
-moon run cmd/main -- format path/to/instrument.sfz
-moon run cmd/main -- format path/to/instrument.sfz --write
-moon run cmd/main -- inspect path/to/instrument.sfz
+moon run cmd/main -- lint examples/piano/piano.sfz --spec v2
+moon run cmd/main -- lint examples/piano --json
+moon run cmd/main -- lint examples/piano/piano.sfz --no-assets
+moon run cmd/main -- format examples/piano/piano.sfz
+moon run cmd/main -- format examples/piano/piano.sfz --write
+moon run cmd/main -- inspect examples/piano/piano.sfz
 ```
 
 - `lint <file.sfz|dir>`：传入目录时递归查找以 `.sfz` 结尾的入口文件（`.sfzh` 不作为顶层入口），并从磁盘加载 `#include` 依赖展开后检查。默认同时检查采样资源：缺失文件输出 `E015`，大小写不一致输出 `W008`，WAV / FLAC 头部帧数越界输出 `E016`；加 `--no-assets` 可跳过磁盘采样检查。`--spec v1|v2` 限制目标规范版本，`--allow-vendor` 允许私有扩展，`--json` 输出确定性 JSON 数组；存在 `Error` 诊断时退出码为 1。
@@ -171,4 +195,4 @@ moon run cmd/main -- inspect path/to/instrument.sfz
 
 ## 开源许可 / License
 
-Apache-2.0
+本项目采用 Apache-2.0 许可证。第三方规范与参考项目归属声明见 [NOTICE](./NOTICE)。

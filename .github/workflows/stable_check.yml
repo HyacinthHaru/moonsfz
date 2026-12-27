@@ -37,6 +37,9 @@ jobs:
           moon fmt
           git diff --exit-code
 
+      - name: moon build
+        run: moon build --target all
+
       - name: moon test
         run: |
           moon test --target all
@@ -48,3 +51,4 @@ jobs:
       - name: cli demo
         run: |
           moon run cmd/main
+          moon run cmd/main -- lint examples/piano/piano.sfz --spec v2
