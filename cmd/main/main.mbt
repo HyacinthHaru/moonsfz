@@ -3,6 +3,9 @@
 const AUDIO_HEADER_LIMIT : Int32 = 8192
 
 ///|
+const CLI_VERSION : String = "0.4.1"
+
+///|
 fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
   let buf = StringBuilder()
   for i = start; i < end; i = i + 1 {
@@ -28,6 +31,24 @@ fn replace_backslashes(path : String) -> String {
     }
   }
   buf.to_string()
+}
+
+///|
+fn normalize_line_endings(s : String) -> String {
+  let chars = s.to_array()
+  let n = chars.length()
+  let out : Array[Char] = []
+  let mut i = 0
+  while i < n {
+    if chars[i] == '\r' && i + 1 < n && chars[i + 1] == '\n' {
+      out.push('\n')
+      i = i + 2
+    } else {
+      out.push(chars[i])
+      i = i + 1
+    }
+  }
+  slice_chars(out, 0, out.length())
 }
 
 ///|
@@ -675,8 +696,9 @@ fn print_help() -> Unit {
   println(
     "  moonsfz lint <file.sfz|dir> [--spec v1|v2] [--allow-vendor] [--no-assets] [--json]",
   )
-  println("  moonsfz format <file.sfz> [--write]")
+  println("  moonsfz format <file.sfz> [--write] [--check]")
   println("  moonsfz inspect <file.sfz>")
+  println("  moonsfz --version")
   println("  moonsfz --help")
   println("")
   println("Commands:")
@@ -697,6 +719,10 @@ fn print_help() -> Unit {
   )
   println("  --json            Emit lint diagnostics as a JSON array")
   println("  --write, -w       Write formatted output back to the input file")
+  println(
+    "  --check           Check formatting without writing (exit 1 if needed)",
+  )
+  println("  --version, -V     Print moonsfz version")
 }
 
 ///|
@@ -814,6 +840,7 @@ fn run_lint(args : Array[String]) -> Unit {
 fn run_format(args : Array[String]) -> Unit {
   let mut target : String? = None
   let mut write = false
+  let mut check = false
   let mut i = 2
   while i < args.length() {
     let arg = args[i]
@@ -822,6 +849,8 @@ fn run_format(args : Array[String]) -> Unit {
       return
     } else if arg == "--write" || arg == "-w" {
       write = true
+    } else if arg == "--check" {
+      check = true
     } else if arg.has_prefix("-") {
       fail_usage("unknown format option `\{arg}`")
     } else if target is None {
@@ -830,6 +859,9 @@ fn run_format(args : Array[String]) -> Unit {
       fail_usage("unexpected argument `\{arg}`")
     }
     i = i + 1
+  }
+  if check && write {
+    fail_usage("`--check` cannot be combined with `--write`")
   }
   let target_raw = match target {
     Some(value) => value
@@ -843,8 +875,20 @@ fn run_format(args : Array[String]) -> Unit {
     eprintln("error: file not found: \{target_raw}")
     @env.exit(1)
   }
+  let is_directory : Bool = @fs.is_dir(path) catch { _ => false }
+  if is_directory {
+    eprintln("error: format expects a .sfz file, got directory: \{target_raw}")
+    @env.exit(1)
+  }
   let source = read_text_or_exit(path, target_raw)
   let formatted = @sfz.format_sfz_lossless(source)
+  if check {
+    if normalize_line_endings(source) != formatted {
+      eprintln("error: needs formatting: \{target_raw}")
+      @env.exit(1)
+    }
+    return
+  }
   if write {
     @fs.write_string_to_file(path, formatted) catch {
       @fs.IOError(msg) => {
@@ -1021,6 +1065,7 @@ fn main {
   } else {
     match args[1] {
       "--help" | "-h" | "help" => print_help()
+      "--version" | "-V" => println("moonsfz \{CLI_VERSION}")
       "lint" => run_lint(args)
       "format" => run_format(args)
       "inspect" => run_inspect(args)

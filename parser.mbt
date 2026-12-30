@@ -155,16 +155,17 @@ fn strip_comments(
   let mut i = 0
   let mut line = 1
   let mut col = 1
+  let mut in_quote = false
   if n > 0 && chars[0] == '\u{FEFF}' {
     i = 1
   }
   while i < n {
     let c = chars[i]
-    if c == '/' && i + 1 < n && chars[i + 1] == '/' {
+    if !in_quote && c == '/' && i + 1 < n && chars[i + 1] == '/' {
       while i < n && chars[i] != '\n' {
         i = i + 1
       }
-    } else if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+    } else if !in_quote && c == '/' && i + 1 < n && chars[i + 1] == '*' {
       let start_span = { line, column: col, }
       out.push(' ')
       out.push(' ')
@@ -203,10 +204,14 @@ fn strip_comments(
       i = i + 1
       line = line + 1
       col = 1
+      in_quote = false
     } else if c == '\r' {
       out.push(' ')
       i = i + 1
     } else {
+      if c == '"' {
+        in_quote = !in_quote
+      }
       out.push(c)
       i = i + 1
       col = col + 1

@@ -480,7 +480,8 @@ fn cst_serialize_node(node : CstNode) -> String {
       let need_quote = quoted ||
         raw_value.contains("<") ||
         raw_value.contains("=") ||
-        raw_value.contains("//")
+        raw_value.contains("//") ||
+        raw_value.contains("/*")
       let base = if need_quote {
         "\{name}=\"\{raw_value}\""
       } else {

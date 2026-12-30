@@ -12,10 +12,20 @@ default_path=samples/
 #include "shared/envelope.sfzh"
 
 <group>
-lokey=c3 hikey=c5 pitch_keycenter=c4
+lokey=c3
+hikey=c5
+pitch_keycenter=c4
 
 <region>
-lovel=1 hivel=$VEL_SPLIT sample=piano_soft.wav offset=0 end=15
+lovel=1
+hivel=$VEL_SPLIT
+sample=piano_soft.wav
+offset=0
+end=15
 
 <region>
-lovel=65 hivel=127 sample=piano_forte.wav offset=0 end=15
+lovel=65
+hivel=127
+sample=piano_forte.wav
+offset=0
+end=15

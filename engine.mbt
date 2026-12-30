@@ -340,6 +340,9 @@ pub fn SamplerState::process(
     ChannelAftertouch(value~) => self.chanaft = value
     PolyAftertouch(key~, value~) => self.poly_aftertouch[key] = value
     NoteOn(key~, velocity~, rand~) => {
+      if velocity <= 0 {
+        return self.process(NoteOff(key~, velocity=0, rand~))
+      }
       let is_keyswitch = self.is_keyswitch_key(key)
       let prior_held = self.held_performance_count
       if !self.held_keys.contains(key) {

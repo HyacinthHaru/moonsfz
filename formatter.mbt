@@ -44,7 +44,15 @@ pub fn format_sfz(doc : SfzDocument) -> String {
     }
     buf.write_string("<\{canonical_header_name(section)}>\n")
     for op in section.opcodes {
-      buf.write_string("\{op.name}=\{op.raw_value}\n")
+      let need_quote = op.raw_value.contains("<") ||
+        op.raw_value.contains("=") ||
+        op.raw_value.contains("//") ||
+        op.raw_value.contains("/*")
+      if need_quote {
+        buf.write_string("\{op.name}=\"\{op.raw_value}\"\n")
+      } else {
+        buf.write_string("\{op.name}=\{op.raw_value}\n")
+      }
     }
   }
   buf.to_string()

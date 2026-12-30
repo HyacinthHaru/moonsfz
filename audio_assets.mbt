@@ -391,11 +391,15 @@ pub fn validate_sfz_assets(
                 match parse_signed_int64(raw) {
                   Some(value) =>
                     if value >= 0L && value >= audio_info.total_frames {
+                      let op_span = match region.local_spans.get(name) {
+                        Some(s) => s
+                        None => span
+                      }
                       out.push({
                         code: "E016",
                         severity: Error,
                         message: "Sample frame index out of bounds `0..\{audio_info.total_frames - 1L}` for `\{name}` (\{value})",
-                        span,
+                        span: op_span,
                       })
                     }
                   None => ()

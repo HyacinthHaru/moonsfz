@@ -157,10 +157,12 @@ moon fmt                   # 代码格式化
 
 ```bash
 moon run cmd/main -- --help
+moon run cmd/main -- --version
 moon run cmd/main -- lint examples/piano/piano.sfz --spec v2
 moon run cmd/main -- lint examples/piano --json
 moon run cmd/main -- lint examples/piano/piano.sfz --no-assets
 moon run cmd/main -- format examples/piano/piano.sfz
+moon run cmd/main -- format --check examples/piano/piano.sfz
 moon run cmd/main -- format examples/piano/piano.sfz --write
 moon run cmd/main -- inspect examples/piano/piano.sfz
 ```
@@ -168,6 +170,7 @@ moon run cmd/main -- inspect examples/piano/piano.sfz
 - `lint <file.sfz|dir>`：传入目录时递归查找以 `.sfz` 结尾的入口文件（`.sfzh` 不作为顶层入口），并从磁盘加载 `#include` 依赖展开后检查。默认同时检查采样资源：缺失文件输出 `E015`，大小写不一致输出 `W008`，WAV / FLAC 头部帧数越界输出 `E016`；加 `--no-assets` 可跳过磁盘采样检查。`--spec v1|v2` 限制目标规范版本，`--allow-vendor` 允许私有扩展，`--json` 输出确定性 JSON 数组；存在 `Error` 诊断时退出码为 1。
 - `format <file.sfz>`：调用 `format_sfz_lossless` 输出格式化结果，保留注释、指令顺序与未展开宏；加 `--write`（或 `-w`）写回原文件。
 - `inspect <file.sfz>`：展开 `#include` 后输出 `resolve_regions` 的 JSON 结果。
+- `--version` / `-V` 打印 CLI 版本号；`format --check` 仅检查格式是否与无损格式化结果一致（不一致退出码为 1）。
 - 核心库 `HyacinthHaru/moonsfz` 保持纯内存接口，不依赖 `moonbitlang/x/fs`；磁盘读写只发生在 `cmd/main`。
 
 ## 兼容范围与边界 / Specification Scope

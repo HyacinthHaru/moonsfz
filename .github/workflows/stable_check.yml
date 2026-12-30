@@ -52,3 +52,6 @@ jobs:
         run: |
           moon run cmd/main
           moon run cmd/main -- lint examples/piano/piano.sfz --spec v2
+          moon run cmd/main -- --version
+          moon run cmd/main -- format --check examples/piano/piano.sfz
+          moon run cmd/main -- inspect examples/piano/piano.sfz

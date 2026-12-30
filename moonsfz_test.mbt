@@ -2503,3 +2503,91 @@ test "validate_sfz_assets folds internal parent segments in sample paths" {
     }
   }
 }
+
+///|
+test "quoted opcodes containing comment markers round-trip through formatters" {
+  let src =
+    #|<region> sample="a//b.wav" label_cc1="http://example.com"
+    #|<region> sample="fx/*1*/.wav"
+  let doc = @moonsfz.parse_sfz(src)
+  assert_eq(doc.diagnostics.length(), 0)
+  assert_eq(doc.sections[0].opcodes[0].raw_value, "a//b.wav")
+  assert_eq(doc.sections[0].opcodes[1].raw_value, "http://example.com")
+  assert_eq(doc.sections[1].opcodes[0].raw_value, "fx/*1*/.wav")
+  let formatted = @moonsfz.format_sfz(doc)
+  assert_true(formatted.contains("sample=\"a//b.wav\""))
+  assert_true(formatted.contains("label_cc1=\"http://example.com\""))
+  assert_true(formatted.contains("sample=\"fx/*1*/.wav\""))
+  let reparsed = @moonsfz.parse_sfz(formatted)
+  assert_eq(reparsed.sections[0].opcodes[0].raw_value, "a//b.wav")
+  assert_eq(reparsed.sections[0].opcodes[1].raw_value, "http://example.com")
+  assert_eq(reparsed.sections[1].opcodes[0].raw_value, "fx/*1*/.wav")
+  let lossless = @moonsfz.format_sfz_lossless(src)
+  assert_true(lossless.contains("sample=\"a//b.wav\""))
+  assert_true(lossless.contains("label_cc1=\"http://example.com\""))
+  assert_true(lossless.contains("sample=\"fx/*1*/.wav\""))
+  assert_eq(@moonsfz.format_sfz_lossless(lossless), lossless)
+  let lossless_doc = @moonsfz.parse_sfz(lossless)
+  assert_eq(lossless_doc.sections[0].opcodes[0].raw_value, "a//b.wav")
+  assert_eq(lossless_doc.sections[0].opcodes[1].raw_value, "http://example.com")
+  assert_eq(lossless_doc.sections[1].opcodes[0].raw_value, "fx/*1*/.wav")
+}
+
+///|
+test "sampler state treats note-on with zero velocity as note-off" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<region>
+      #|sample=first.wav trigger=first lokey=60 hikey=60
+      #|<region>
+      #|sample=release.wav trigger=release lokey=60 hikey=60
+    ),
+  )
+  let state = @moonsfz.SamplerState::new(doc)
+  let first = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(first.triggered.map(fn(r) { r.sample }), ["first.wav"])
+  let off = state.process(@moonsfz.NoteOn(key=60, velocity=0, rand=0.5))
+  assert_eq(off.triggered.map(fn(r) { r.sample }), ["release.wav"])
+  let again = state.process(@moonsfz.NoteOn(key=60, velocity=100, rand=0.5))
+  assert_eq(again.triggered.map(fn(r) { r.sample }), ["first.wav"])
+}
+
+///|
+test "validate_sfz_assets reports E016 at the exact out-of-bounds opcode span" {
+  let doc = @moonsfz.parse_sfz(
+    (
+      #|<control>
+      #|default_path=samples/
+      #|<region>
+      #|sample=wav.wav
+      #|  lokey=60
+      #|  loop_end=100
+      #|<region>
+      #|  offset=200
+      #|  sample=wav.wav
+    ),
+  )
+  let dirs : Map[String, Array[String]] = {
+    "": ["samples"],
+    "samples": ["wav.wav"],
+  }
+  let headers : Map[String, @moonsfz.AudioSampleInfo] = {
+    "samples/wav.wav": {
+      format: @moonsfz.Wav,
+      sample_rate: 44100,
+      channels: 2,
+      bits_per_sample: 16,
+      total_frames: 100L,
+    },
+  }
+  let diags = @moonsfz.validate_sfz_assets(doc, dirs, headers)
+  let spans : Array[@moonsfz.SourceSpan] = []
+  for d in diags {
+    if d.code == "E016" {
+      spans.push(d.span)
+    }
+  }
+  assert_eq(spans.length(), 2)
+  assert_eq(spans[0], { line: 6, column: 3, })
+  assert_eq(spans[1], { line: 8, column: 3, })
+}
